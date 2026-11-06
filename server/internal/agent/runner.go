@@ -456,7 +456,7 @@ func (r *Runner) buildContext(ctx context.Context, bot *store.Bot) ([]llm.Messag
 	if r.opts.Sandbox != nil {
 		sys.WriteString(r.workspaceSection(bot.ID))
 	}
-	if list := r.opts.Skills.For(bot.UserID).Resolve(fresh.EnabledSkills); len(list) > 0 {
+	if list := r.usableSkills(fresh, fresh.EnabledSkills); len(list) > 0 {
 		sys.WriteString("\n\n# 技能\n用户的请求与下面某个技能相符时，先调用 load_skill 读取它的完整说明，再严格按说明完成任务；不相符就不要加载。同一个技能在本会话里已经加载过且说明还在上文中时，不必重复加载。\n")
 		for _, sk := range list {
 			fmt.Fprintf(&sys, "- %s（%s）：%s\n", sk.Name, sk.Title, sk.Description)

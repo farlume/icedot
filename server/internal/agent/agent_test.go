@@ -205,3 +205,22 @@ func TestLastStepKeepsToolsButForbidsCalls(t *testing.T) {
 		t.Fatalf("final message: %+v", end)
 	}
 }
+
+// A skill that needs a tool the server lacks (allowed-tools) is hidden.
+func TestSkillNeedingMissingToolHidden(t *testing.T) {
+	dir := t.TempDir()
+	for name, tools := range map[string]string{"vid": "generate_video run_command", "plain": "Bash(git:*) remember"} {
+		os.MkdirAll(filepath.Join(dir, name), 0o755)
+		os.WriteFile(filepath.Join(dir, name, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: d\nallowed-tools: "+tools+"\n---\nbody"), 0o644)
+	}
+	reg, _ := skills.Load(dir)
+	r, _, bot := newRunner(t, llm.Fake{}, Options{Skills: skills.NewLibrary(reg, "")})
+	got := skills.Names(r.usableSkills(bot, bot.EnabledSkills))
+	if len(got) != 1 || got[0] != "plain" {
+		t.Fatalf("usable %v", got)
+	}
+	r2, _, bot2 := newRunner(t, llm.Fake{}, Options{Skills: skills.NewLibrary(reg, ""), Video: fakeVideo{&llm.VideoRequest{}}, Sandbox: &fakeSandbox{files: map[string][]byte{}}})
+	if got := skills.Names(r2.usableSkills(bot2, bot2.EnabledSkills)); len(got) != 2 {
+		t.Fatalf("with video: %v", got)
+	}
+}

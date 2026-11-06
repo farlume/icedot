@@ -24,13 +24,46 @@ func (r *Runner) enabledSkill(ctx context.Context, env toolEnv, name string) (*s
 		enabled = fresh.EnabledSkills
 	}
 	name = strings.TrimSpace(name)
-	list := r.opts.Skills.For(env.bot.UserID).Resolve(enabled)
+	list := r.usableSkills(env.bot, enabled)
 	for _, s := range list {
 		if s.Name == name {
 			return s, nil
 		}
 	}
 	return nil, fmt.Errorf("没有名为 %q 的可用技能（可用：%s）", name, strings.Join(skills.Names(list), ", "))
+}
+
+// usableSkills is the bot's enabled skills minus those that need a tool this
+// server does not offer (e.g. generate_video without a video model).
+func (r *Runner) usableSkills(bot *store.Bot, enabled *[]string) []*skills.Skill {
+	have := map[string]bool{}
+	for _, t := range r.tools(bot) {
+		have[t.name] = true
+	}
+	var out []*skills.Skill
+	for _, s := range r.opts.Skills.For(bot.UserID).Resolve(enabled) {
+		ok := true
+		for _, t := range s.AllowedTools {
+			// Only tool names count; spec patterns such as "Bash(git:*)" are other agents' tools.
+			if isToolName(t) && !have[t] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func isToolName(s string) bool {
+	for _, c := range s {
+		if !(c == '_' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return s != ""
 }
 
 const installHelp = `把一个 Agent Skills 规范的技能（文件夹里有 SKILL.md）提交给用户确认安装；用户在界面上点「安装」后才生效，之后这位用户的所有 bot 都能用。只在用户明确要求安装、添加或创建技能时调用。

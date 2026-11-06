@@ -35,16 +35,20 @@ import (
 
 // Skill is one loaded skill.
 type Skill struct {
-	Name          string   `json:"name"`
-	Title         string   `json:"title"`
-	Description   string   `json:"description"`
-	Source        string   `json:"source"` // "builtin" or "user" (installed by the user's bots)
-	License       string   `json:"license,omitempty"`
-	Compatibility string   `json:"compatibility,omitempty"`
-	Body          string   `json:"-"`
-	Files         []string `json:"-"` // other text files, slash-separated, relative to the skill folder
-	dir           string
-	mount         string // where the skills root appears in the sandbox, e.g. /skills
+	Name          string `json:"name"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	Source        string `json:"source"` // "builtin" or "user" (installed by the user's bots)
+	License       string `json:"license,omitempty"`
+	Compatibility string `json:"compatibility,omitempty"`
+	// AllowedTools lists the tools the skill relies on (spec field
+	// "allowed-tools", space separated). A skill whose tools this server does
+	// not offer is hidden from bots.
+	AllowedTools []string `json:"allowed_tools,omitempty"`
+	Body         string   `json:"-"`
+	Files        []string `json:"-"` // other text files, slash-separated, relative to the skill folder
+	dir          string
+	mount        string // where the skills root appears in the sandbox, e.g. /skills
 }
 
 const (
@@ -124,7 +128,7 @@ func loadOne(dir string) (*Skill, error) {
 	}
 	s := &Skill{
 		Name: meta.Name, Description: strings.TrimSpace(meta.Description),
-		License: meta.License, Compatibility: meta.Compatibility,
+		License: meta.License, Compatibility: meta.Compatibility, AllowedTools: strings.Fields(meta.AllowedTools),
 		Body: strings.TrimSpace(body), dir: dir,
 	}
 	if t, ok := meta.Metadata["title"].(string); ok {
@@ -176,6 +180,7 @@ type frontMatter struct {
 	Description   string         `yaml:"description"`
 	License       string         `yaml:"license"`
 	Compatibility string         `yaml:"compatibility"`
+	AllowedTools  string         `yaml:"allowed-tools"`
 	Metadata      map[string]any `yaml:"metadata"`
 	Title         string         `yaml:"title"`
 }
