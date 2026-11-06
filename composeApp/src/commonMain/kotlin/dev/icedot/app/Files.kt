@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Slideshow
@@ -77,6 +79,8 @@ fun AttachmentsView(app: AppController, attachments: List<Attachment>, alignEnd:
 
 private fun iconFor(a: Attachment): ImageVector = when {
     a.mime == "application/pdf" || a.extension == "pdf" -> Icons.Outlined.PictureAsPdf
+    a.mime.startsWith("video/") -> Icons.Outlined.Movie
+    a.mime.startsWith("audio/") -> Icons.Outlined.MusicNote
     a.extension in setOf("pptx", "ppt", "key") || a.mime.contains("presentation") -> Icons.Outlined.Slideshow
     a.extension in setOf("docx", "doc") || a.mime.contains("wordprocessing") -> Icons.Outlined.Article
     a.mime.contains("zip") || a.extension in setOf("zip", "gz", "tar", "7z") -> Icons.Outlined.FolderZip

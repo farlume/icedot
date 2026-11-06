@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,4 +255,51 @@ func TestInstallSkillNeedsApproval(t *testing.T) {
 	if _, err := byName["uninstall_skill"].run(ctx, env, json.RawMessage(`{"name":"wc"}`)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+type fakeVideo struct{ got *llm.VideoRequest }
+
+func (f fakeVideo) GenerateVideo(ctx context.Context, req llm.VideoRequest, progress func(string)) ([]byte, error) {
+	*f.got = req
+	return []byte("\x00\x00\x00\x18ftypmp42 fake video"), nil
+}
+
+// generate_video delivers an mp4, keeps a workspace copy, and takes its first
+// frame from a workspace image.
+func TestGenerateVideoTool(t *testing.T) {
+	sb := &fakeSandbox{files: map[string][]byte{"images/a.png": pngBytes(t)}}
+	var got llm.VideoRequest
+	r, _, bot := newRunner(t, llm.Fake{}, Options{Sandbox: sb, Video: fakeVideo{&got}})
+	var tl tool
+	for _, x := range r.tools(bot) {
+		if x.name == "generate_video" {
+			tl = x
+		}
+	}
+	if tl.run == nil {
+		t.Fatal("generate_video missing")
+	}
+	res, err := tl.run(context.Background(), toolEnv{userID: bot.UserID, bot: bot},
+		json.RawMessage(`{"prompt":"一只猫在跳舞","image":"/workspace/images/a.png","duration":30,"audio":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Attachments) != 1 || res.Attachments[0].Mime != "video/mp4" || !strings.HasSuffix(res.Attachments[0].Name, ".mp4") {
+		t.Fatalf("attachments %+v", res.Attachments)
+	}
+	if !strings.HasPrefix(got.FirstFrame, "data:image/png;base64,") || got.Ratio != "adaptive" || got.Duration != 15 || got.Audio || got.Resolution != "720p" {
+		t.Fatalf("request %+v", got)
+	}
+	if !strings.Contains(res.Text, "/workspace/videos/") {
+		t.Fatalf("no workspace copy: %s", res.Text)
+	}
+}
+
+func pngBytes(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
 }

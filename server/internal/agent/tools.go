@@ -112,7 +112,7 @@ func (r *Runner) tools(bot *store.Bot) []tool {
 				if err != nil {
 					return ToolResult{}, err
 				}
-				text := "图片已生成：" + f.Name + "，已自动交付给用户，不要再用 deliver_file 重复交付。"
+				text := "图片已生成：" + f.Name + "（id=" + f.ID + "），已自动交付给用户，不要再用 deliver_file 重复交付。"
 				if sb := r.opts.Sandbox; sb != nil {
 					if rel, err := sb.WriteFile(env.bot.ID, "images/"+name, data); err == nil {
 						text += "工作区副本：/workspace/" + rel + "（仅供做 PPT、文档时引用）。"
@@ -121,6 +121,9 @@ func (r *Runner) tools(bot *store.Bot) []tool {
 				return ToolResult{Text: text, Attachments: []store.Attachment{f.Attachment()}}, nil
 			},
 		})
+	}
+	if r.opts.Video != nil {
+		ts = append(ts, r.videoTool())
 	}
 	if r.opts.Sandbox != nil {
 		ts = append(ts, r.workspaceTools()...)

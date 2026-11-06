@@ -22,6 +22,9 @@ import (
 
 const MaxSize = 10 << 20
 
+// MaxDeliverable caps files a bot hands over (videos can be large).
+const MaxDeliverable = 100 << 20
+
 var (
 	ErrUnsupported = errors.New("unsupported media type")
 	ErrBadName     = errors.New("invalid file name")
@@ -72,7 +75,7 @@ func (s *Service) Save(ctx context.Context, userID, name string, data []byte) (*
 // SaveDeliverable stores a file produced by a bot. Images are sniffed; other
 // files must be UTF-8 text or a known document type with a known extension.
 func (s *Service) SaveDeliverable(ctx context.Context, userID, name string, data []byte) (*store.File, error) {
-	if len(data) > MaxSize {
+	if len(data) > MaxDeliverable {
 		return nil, errors.New("file too large")
 	}
 	name = cleanName(name)
@@ -90,7 +93,7 @@ func (s *Service) SaveDeliverable(ctx context.Context, userID, name string, data
 	if !ok {
 		// Binary documents, accepted only when the content matches the extension.
 		bt, known := binaryTypes[ext]
-		if !known || !bytes.HasPrefix(data, []byte(bt.magic)) {
+		if !known || !matchMagic(data, bt.magic) {
 			return nil, ErrUnsupported
 		}
 		mt = bt.mime
@@ -166,4 +169,26 @@ var binaryTypes = map[string]struct{ mime, magic string }{
 	".xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "PK\x03\x04"},
 	".pptx": {"application/vnd.openxmlformats-officedocument.presentationml.presentation", "PK\x03\x04"},
 	".zip":  {"application/zip", "PK\x03\x04"},
+	// "?" matches any byte (ISO media files start with a box size).
+	".mp4":  {"video/mp4", "????ftyp"},
+	".mov":  {"video/quicktime", "????ftyp"},
+	".m4a":  {"audio/mp4", "????ftyp"},
+	".webm": {"video/webm", "\x1a\x45\xdf\xa3"},
+	".mp3":  {"audio/mpeg", ""},
+	".wav":  {"audio/wav", "RIFF"},
+}
+
+func matchMagic(data []byte, magic string) bool {
+	if magic == "" { // mp3: ID3 tag or a frame sync
+		return bytes.HasPrefix(data, []byte("ID3")) || len(data) > 1 && data[0] == 0xff && data[1]&0xe0 == 0xe0
+	}
+	if len(data) < len(magic) {
+		return false
+	}
+	for i := 0; i < len(magic); i++ {
+		if magic[i] != '?' && data[i] != magic[i] {
+			return false
+		}
+	}
+	return true
 }

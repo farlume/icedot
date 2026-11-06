@@ -34,6 +34,8 @@ type Options struct {
 	// Sandbox, when set, gives bots a workspace and the run_command,
 	// write_file and read_file tools; skill scripts run there.
 	Sandbox Sandbox
+	// Video, when set, enables the generate_video tool.
+	Video llm.VideoGenerator
 }
 
 type Runner struct {
@@ -566,8 +568,8 @@ func (r *Runner) userImages(userID string, m *store.Message, inline bool) ([]str
 	text := m.Text
 	var urls []string
 	for _, a := range m.Attachments {
+		text += "\n[图片 id=" + a.ID + "]"
 		if !inline {
-			text += "\n[图片]"
 			continue
 		}
 		f, err := r.store.File(context.Background(), userID, a.ID)

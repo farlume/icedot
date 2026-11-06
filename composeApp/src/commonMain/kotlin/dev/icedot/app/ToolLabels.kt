@@ -19,6 +19,7 @@ fun toolLabel(app: AppController, name: String?, arguments: String?, running: Bo
         "forget" -> "删除记忆" to null
         "fetch_url" -> "浏览网页" to arg("url")?.substringAfter("://")?.substringBefore('/')
         "generate_image" -> "生成图片" to null
+        "generate_video" -> "生成视频" to (arg("duration")?.let { "$it 秒" } ?: "5 秒")
         "deliver_file" -> "交付文件" to (arg("filename") ?: arg("path")?.substringAfterLast('/'))
         "write_file" -> "写入文件" to arg("path")?.substringAfterLast('/')
         "read_file" -> "查看文件" to arg("path")?.substringAfterLast('/')

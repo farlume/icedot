@@ -67,6 +67,10 @@ func run(log *slog.Logger) error {
 	userSkills := filepath.Join(cfg.DataDir, "skills")
 	opts := agent.Options{ContextTokens: cfg.ContextTokens, MaxSteps: cfg.MaxSteps, TurnTimeout: cfg.TurnTimeout,
 		Skills: skills.NewLibrary(reg, userSkills)}
+	if cfg.VideoModel != "" && cfg.VideoAPIKey != "" {
+		log.Info("video model", "base_url", cfg.VideoBaseURL, "model", cfg.VideoModel)
+		opts.Video = llm.NewArkVideo(cfg.VideoBaseURL, cfg.VideoAPIKey, cfg.VideoModel)
+	}
 	if cfg.SandboxImage != "off" {
 		sb, err := sandbox.New(context.Background(), sandbox.Config{
 			Image: cfg.SandboxImage, Root: filepath.Join(cfg.DataDir, "workspaces"),

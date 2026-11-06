@@ -18,6 +18,7 @@ go run ./cmd/icedot-server
 | `LLM_API_KEY` | – | 为空时用离线模拟模型 |
 | `LLM_MODEL` | `deepseek-flash` | DeepSeek-V4.1-Flash |
 | `IMAGE_MODEL` / `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_SIZE` | – | 配置后启用 `generate_image`（OpenAI 兼容 `/images/generations`） |
+| `VIDEO_MODEL` / `VIDEO_BASE_URL` / `VIDEO_API_KEY` | – / 同 IMAGE_* | 方舟 Seedance 模型或接入点 ID（ep-…），配置后启用 `generate_video`（异步任务，单次最长 8 分钟，生成的 mp4 自动交付并复制到工作区 `videos/`） |
 | `CONTEXT_TOKENS` | `128000` | 未压缩历史超过此估算值时，把较早部分合并进摘要 |
 | `SKILLS_DIR` | `./skills` | 技能目录，每个子目录一个 `SKILL.md`（见 docs/api.md「技能」），启动时加载 |
 | `SANDBOX_IMAGE` | `icedot-sandbox:3` | 执行 `run_command` 和技能脚本的 Docker 镜像；`off` 关闭沙箱。镜像不存在或 Docker 不可用时自动关闭并打日志 |
@@ -25,7 +26,7 @@ go run ./cmd/icedot-server
 | `SANDBOX_ALLOW_HOSTS` | 空 | 只允许访问这些域名（逗号分隔，含子域名）；空＝任意公网 |
 | `SANDBOX_ALLOW_CIDRS` | 空 | 额外当作公网的地址段。本机 DNS 是代理软件的 fake-IP 模式（域名解析到 198.18.x）时设为 `198.18.0.0/15`，代价是代理软件背后的真实地址检查不到 |
 | `MAX_STEPS` | `50` | 每轮最多调用模型次数（最后一次禁止调用工具，让模型总结进度） |
-| `TURN_TIMEOUT` | `10m` | 单轮总时长上限（Go duration 格式），超时后停止并标记为「已超时」 |
+| `TURN_TIMEOUT` | `20m` | 单轮总时长上限（Go duration 格式），超时后停止并标记为「已超时」 |
 | `ICEDOT_ADDR` / `ICEDOT_DATA_DIR` | `:8080` / `./data` | |
 
 ## 结构

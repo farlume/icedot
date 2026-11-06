@@ -21,6 +21,9 @@ type Config struct {
 	ImageAPIKey    string        // IMAGE_API_KEY; defaults to LLM_API_KEY
 	ImageModel     string        // IMAGE_MODEL; empty disables generate_image
 	ImageSize      string        // IMAGE_SIZE; empty lets the provider choose
+	VideoModel     string        // VIDEO_MODEL: Ark Seedance model or endpoint id; empty disables generate_video
+	VideoBaseURL   string        // VIDEO_BASE_URL; defaults to IMAGE_BASE_URL
+	VideoAPIKey    string        // VIDEO_API_KEY; defaults to IMAGE_API_KEY
 	ContextTokens  int           // CONTEXT_TOKENS: history budget before compaction
 	MaxSteps       int           // MAX_STEPS: model calls per user turn
 	TurnTimeout    time.Duration // TURN_TIMEOUT: wall-clock limit of one turn, e.g. "10m"
@@ -41,9 +44,10 @@ func FromEnv() Config {
 		LLMModel:       env("LLM_MODEL", "deepseek-flash"),
 		ImageModel:     os.Getenv("IMAGE_MODEL"),
 		ImageSize:      os.Getenv("IMAGE_SIZE"),
+		VideoModel:     os.Getenv("VIDEO_MODEL"),
 		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
 		MaxSteps:       envInt("MAX_STEPS", 50),
-		TurnTimeout:    envDuration("TURN_TIMEOUT", 10*time.Minute),
+		TurnTimeout:    envDuration("TURN_TIMEOUT", 20*time.Minute),
 		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:3"),
 		SandboxNetwork: sandboxNetwork(os.Getenv("SANDBOX_NETWORK")),
 		SandboxAllow:   os.Getenv("SANDBOX_ALLOW_HOSTS"),
@@ -51,6 +55,8 @@ func FromEnv() Config {
 	}
 	c.ImageBaseURL = env("IMAGE_BASE_URL", c.LLMBaseURL)
 	c.ImageAPIKey = env("IMAGE_API_KEY", c.LLMAPIKey)
+	c.VideoBaseURL = env("VIDEO_BASE_URL", c.ImageBaseURL)
+	c.VideoAPIKey = env("VIDEO_API_KEY", c.ImageAPIKey)
 	return c
 }
 
