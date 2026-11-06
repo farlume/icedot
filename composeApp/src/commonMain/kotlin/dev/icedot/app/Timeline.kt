@@ -191,7 +191,6 @@ fun StepsTimeline(app: AppController, chat: ChatController, item: ChatItem.Steps
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(end = 32.dp)
             .clip(RoundedCornerShape(18.dp))
             .border(1.dp, Color(0xFFE9E9EC), RoundedCornerShape(18.dp))
             .background(Palette.Surface)

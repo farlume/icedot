@@ -294,7 +294,7 @@ private fun MessageItem(app: AppController, m: Message, highlighted: Boolean) {
                 m.text.isNotBlank() -> AssistantBubble(
                     m.text + if (streaming) " ▍" else "",
                     bg ?: Palette.AssistantBubble,
-                    Modifier.padding(end = 32.dp),
+                    Modifier,
                 )
                 streaming && m.toolCalls.isEmpty() -> Bubble("…", Palette.AssistantBubble, Modifier)
             }

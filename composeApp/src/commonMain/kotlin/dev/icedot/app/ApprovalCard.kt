@@ -48,7 +48,7 @@ fun ApprovalCard(chat: ChatController, approval: Approval) {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(end = 32.dp, top = 4.dp)
+            .padding(top = 4.dp)
             .clip(shape)
             .border(1.dp, if (approval.pending) Palette.Accent.copy(alpha = 0.45f) else Color(0xFFE9E9EC), shape)
             .background(Palette.Surface)
