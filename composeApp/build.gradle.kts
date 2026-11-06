@@ -59,6 +59,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg)
             packageName = "icedot"
             packageVersion = "1.0.0"
+            macOS { iconFile.set(project.file("icons/icedot.icns")) }
         }
     }
 }

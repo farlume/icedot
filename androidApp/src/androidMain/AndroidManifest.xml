@@ -3,6 +3,8 @@
     <application
         android:allowBackup="false"
         android:label="icedot"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.Icedot"
         android:usesCleartextTraffic="true"
         android:supportsRtl="true"

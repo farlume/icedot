@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The default bot avatar (BotAvatar.kt "circle"): unit 64 in the 108 grid. Generated numbers, see tools/icon/make_icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#111111"
+        android:pathData="M54,25.84a28.16,28.16 0,1 0,0.001 0z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.52"
+        android:strokeLineCap="round"
+        android:pathData="M47.848,46.337L50.552,51.423M57.448,46.337L60.152,51.423" />
+</vector>
