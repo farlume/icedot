@@ -146,9 +146,12 @@ func (o *OpenAI) Chat(ctx context.Context, req Request, onText func(string)) (Re
 		text      strings.Builder
 		reasoning strings.Builder
 		calls     = map[int]*ToolCall{}
+		filter    = &dsmlFilter{out: onText}
 	)
 	finish := func() Response {
 		out.Text, out.Reasoning = text.String(), reasoning.String()
+		var leaked []ToolCall
+		out.Text, leaked = extractDSML(out.Text)
 		idx := make([]int, 0, len(calls))
 		for i := range calls {
 			idx = append(idx, i)
@@ -160,6 +163,10 @@ func (o *OpenAI) Chat(ctx context.Context, req Request, onText func(string)) (Re
 				calls[i].Arguments = "{}"
 			}
 			out.ToolCalls = append(out.ToolCalls, *calls[i])
+		}
+		if len(out.ToolCalls) == 0 && len(leaked) > 0 && len(req.Tools) > 0 {
+			out.ToolCalls = leaked
+			out.FinishReason = "tool_calls"
 		}
 		return out
 	}
@@ -185,9 +192,7 @@ func (o *OpenAI) Chat(ctx context.Context, req Request, onText func(string)) (Re
 		for _, c := range ch.Choices {
 			if c.Delta.Content != nil && *c.Delta.Content != "" {
 				text.WriteString(*c.Delta.Content)
-				if onText != nil {
-					onText(*c.Delta.Content)
-				}
+				filter.write(*c.Delta.Content)
 			}
 			if c.Delta.ReasoningContent != nil {
 				reasoning.WriteString(*c.Delta.ReasoningContent)
@@ -215,6 +220,7 @@ func (o *OpenAI) Chat(ctx context.Context, req Request, onText func(string)) (Re
 			}
 		}
 	}
+	filter.flush()
 	if err := sc.Err(); err != nil {
 		return finish(), err
 	}

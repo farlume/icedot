@@ -14,7 +14,7 @@ func newTest(t *testing.T) *Docker {
 	t.Helper()
 	img := os.Getenv("SANDBOX_IMAGE")
 	if img == "" {
-		img = "icedot-sandbox:2"
+		img = "icedot-sandbox:3"
 	}
 	skills := t.TempDir()
 	os.MkdirAll(filepath.Join(skills, "demo"), 0o755)
@@ -103,7 +103,7 @@ func TestOutputKeepsHeadAndTail(t *testing.T) {
 func TestPublicNetwork(t *testing.T) {
 	img := os.Getenv("SANDBOX_IMAGE")
 	if img == "" {
-		img = "icedot-sandbox:2"
+		img = "icedot-sandbox:3"
 	}
 	d, err := New(context.Background(), Config{Image: img, Root: t.TempDir(), Timeout: 60 * time.Second, Network: NetworkPublic,
 		AllowCIDRs: os.Getenv("SANDBOX_ALLOW_CIDRS")})
@@ -150,4 +150,44 @@ func TestPublicNetwork(t *testing.T) {
 	if err != nil || res.ExitCode != 0 || len(strings.TrimSpace(res.Output)) != 7 {
 		t.Errorf("git through proxy: %+v %v", res, err)
 	}
+}
+
+// The image's dev tools work under the real restrictions (read-only root,
+// tmpfs home, egress proxy), and npm/pnpm/uv installs land in the workspace.
+func TestDevTools(t *testing.T) {
+	img := os.Getenv("SANDBOX_IMAGE")
+	if img == "" {
+		img = "icedot-sandbox:3"
+	}
+	root := t.TempDir()
+	d, err := New(context.Background(), Config{Image: img, Root: root, Timeout: 300 * time.Second, Network: NetworkPublic,
+		AllowCIDRs: os.Getenv("SANDBOX_ALLOW_CIDRS")})
+	if err != nil {
+		t.Skip("sandbox unavailable: ", err)
+	}
+	ctx := context.Background()
+	run := func(cmd string) string {
+		t.Helper()
+		res, err := d.Run(ctx, "", "dev", cmd, 280*time.Second)
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("%s: exit %d %v\n%s", cmd, res.ExitCode, err, res.Output)
+		}
+		return res.Output
+	}
+	run("node -e 'console.log(1+1)' && npm -v && pnpm -v && yarn -v && uv --version && rg --version && fd --version && sqlite3 --version && pandoc --version | head -1 && ffmpeg -version | head -1 && magick -version | head -1 || convert -version | head -1")
+	run("printf 'int main(){return 0;}' > a.c && gcc a.c -o a && ./a && rm a a.c")
+	if out := run("curl -s -o /dev/null -w '%{http_code}' -m 20 $NPM_CONFIG_REGISTRY || true"); !strings.HasPrefix(out, "200") {
+		t.Skip("npm registry not reachable: ", out)
+	}
+	run("npm install -g cowsay >/dev/null 2>&1 && cowsay hi")
+	run("mkdir -p p && cd p && pnpm init >/dev/null && pnpm add is-odd >/dev/null && node -e \"console.log(require('is-odd')(3))\"")
+	for _, p := range []string{".npm-global/bin/cowsay", "p/node_modules/is-odd"} {
+		if _, err := os.Stat(filepath.Join(root, "dev", p)); err != nil {
+			t.Errorf("%s not in workspace: %v", p, err)
+		}
+	}
+	if out := run("curl -s -o /dev/null -w '%{http_code}' -m 20 https://pypi.org/simple/ || true"); !strings.HasPrefix(out, "200") {
+		t.Skip("pypi not reachable: ", out)
+	}
+	run("pip install -q tqdm && tqdm --version && uv pip install -q --target /workspace/.pydeps rich && python -c 'import rich, tqdm'")
 }
