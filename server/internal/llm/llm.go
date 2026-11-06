@@ -39,6 +39,9 @@ type ToolSpec struct {
 type Request struct {
 	Messages []Message
 	Tools    []ToolSpec
+	// NoToolCalls keeps the tool list visible (so the model stays in its
+	// normal format) but tells it not to call any (tool_choice "none").
+	NoToolCalls bool
 }
 
 type Response struct {

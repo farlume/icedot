@@ -27,11 +27,11 @@ func (f Fake) Chat(ctx context.Context, req Request, onText func(string)) (Respo
 	case last.Role == Tool:
 		reply = "工具结果：" + last.Content
 	case strings.Contains(last.Content, "时间") || strings.Contains(strings.ToLower(last.Content), "time"):
-		if hasTool(req.Tools, "get_current_time") {
+		if hasTool(req.Tools, "get_current_time") && !req.NoToolCalls {
 			return Response{ToolCalls: []ToolCall{{ID: fmt.Sprintf("call_%d", time.Now().UnixNano()), Name: "get_current_time", Arguments: "{}"}}, FinishReason: "tool_calls"}, nil
 		}
 		reply = "（离线模式）"
-	case strings.Contains(last.Content, "文件") && hasTool(req.Tools, "deliver_file"):
+	case strings.Contains(last.Content, "文件") && hasTool(req.Tools, "deliver_file") && !req.NoToolCalls:
 		return Response{ToolCalls: []ToolCall{{ID: fmt.Sprintf("call_%d", time.Now().UnixNano()), Name: "deliver_file",
 			Arguments: `{"filename":"note.md","content":"# 笔记\n\n` + strings.ReplaceAll(last.Content, `"`, `'`) + `\n"}`}}, FinishReason: "tool_calls"}, nil
 	case len(req.Tools) == 0:

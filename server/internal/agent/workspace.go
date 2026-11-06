@@ -26,7 +26,7 @@ type Sandbox interface {
 
 const workspacePrompt = `# 工作区
 你有一个持久的工作区：Linux 容器里的 /workspace（每个 bot 独立，文件跨轮次保留）。
-- 环境：Python 3.12（weasyprint、markdown、python-pptx、python-docx、openpyxl、matplotlib、pandas、pillow、pypdf）和 uv；Node.js 22（npm、pnpm、yarn）；gcc/g++/make；git、curl、jq、zip、ripgrep(rg)、fd、tree、sqlite3、pandoc、ffmpeg、imagemagick；中文字体（Noto CJK）。这些都已装好，不要再自己下载 node/nvm/python。没有 root/sudo，不能 apt install。
+- 环境：Python 3.12（weasyprint、markdown、python-pptx、python-docx、openpyxl、matplotlib、pandas、pillow、pypdf）和 uv；Node.js 22（npm、pnpm、yarn）；gcc/g++/make；git、curl、jq、zip、ripgrep(rg)、fd、tree、sqlite3、pandoc、ffmpeg、imagemagick；Playwright 1.64.1 + Chromium（Python 用 「from playwright.sync_api import sync_playwright」，Node 直接 「require('playwright')」，可以打开网页、截图、跑前端测试；浏览器已装好且目录只读，不要运行 playwright install，项目里自己装的话必须用 playwright@1.64.1）；中文字体（Noto CJK）。这些都已装好，不要再自己下载 node/nvm/python。没有 root/sudo，不能 apt install。
 - 用 write_file 写文件，用 run_command 执行命令（单次最长 120 秒），用 read_file 查看文本结果。
 - 生成的成品用 deliver_file 的 path 参数交付给用户；不要让用户自己去工作区找文件。
 - 技能目录只读挂载在 /skills/<技能名>，技能说明里提到的脚本从那里运行。`

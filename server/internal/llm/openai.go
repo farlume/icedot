@@ -122,6 +122,9 @@ func (o *OpenAI) Chat(ctx context.Context, req Request, onText func(string)) (Re
 			tools[i].Function.Parameters = t.Parameters
 		}
 		body["tools"] = tools
+		if req.NoToolCalls {
+			body["tool_choice"] = "none"
+		}
 	}
 	buf, _ := json.Marshal(body)
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, o.BaseURL+"/chat/completions", bytes.NewReader(buf))
@@ -164,7 +167,9 @@ func (o *OpenAI) Chat(ctx context.Context, req Request, onText func(string)) (Re
 			}
 			out.ToolCalls = append(out.ToolCalls, *calls[i])
 		}
-		if len(out.ToolCalls) == 0 && len(leaked) > 0 && len(req.Tools) > 0 {
+		if req.NoToolCalls {
+			out.ToolCalls = nil
+		} else if len(out.ToolCalls) == 0 && len(leaked) > 0 && len(req.Tools) > 0 {
 			out.ToolCalls = leaked
 			out.FinishReason = "tool_calls"
 		}

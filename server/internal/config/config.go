@@ -42,7 +42,7 @@ func FromEnv() Config {
 		ImageModel:     os.Getenv("IMAGE_MODEL"),
 		ImageSize:      os.Getenv("IMAGE_SIZE"),
 		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
-		MaxSteps:       envInt("MAX_STEPS", 16),
+		MaxSteps:       envInt("MAX_STEPS", 50),
 		TurnTimeout:    envDuration("TURN_TIMEOUT", 10*time.Minute),
 		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:3"),
 		SandboxNetwork: sandboxNetwork(os.Getenv("SANDBOX_NETWORK")),

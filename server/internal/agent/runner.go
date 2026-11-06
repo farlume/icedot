@@ -307,12 +307,15 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 		last = am
 		t.emit(Event{"assistant_start", map[string]any{"message": snapshot(am)}})
 
-		var reqTools []llm.ToolSpec
-		if step < r.opts.MaxSteps-1 {
-			reqTools = specs // last step: force a plain answer
+		// Last step: no more tool calls, but keep the tools listed. Taking
+		// them away mid-task makes DeepSeek write its calls into the text.
+		final := step == r.opts.MaxSteps-1
+		if final {
+			msgs = append(msgs, llm.Message{Role: llm.System, Content: fmt.Sprintf(
+				"本轮已经用到 %d 步的上限，不能再调用工具。请直接回复用户：已经完成了什么、还没完成什么，以及用户说「继续」后你会接着做什么。", r.opts.MaxSteps)})
 		}
 		started := time.Now()
-		resp, callErr := r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: reqTools}, func(d string) {
+		resp, callErr := r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: specs, NoToolCalls: final}, func(d string) {
 			t.emit(Event{"text_delta", map[string]any{"message_id": am.ID, "delta": d}})
 		})
 		am.Text, am.Reasoning = resp.Text, resp.Reasoning
@@ -323,6 +326,9 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 			attach(am)
 			r.saveFinal(t, am)
 			return callErr
+		}
+		if final {
+			resp.ToolCalls = nil
 		}
 		for _, tc := range resp.ToolCalls {
 			am.ToolCalls = append(am.ToolCalls, store.ToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})

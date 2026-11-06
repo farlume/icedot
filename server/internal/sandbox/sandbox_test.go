@@ -176,6 +176,15 @@ func TestDevTools(t *testing.T) {
 	}
 	run("node -e 'console.log(1+1)' && npm -v && pnpm -v && yarn -v && uv --version && rg --version && fd --version && sqlite3 --version && pandoc --version | head -1 && ffmpeg -version | head -1 && magick -version | head -1 || convert -version | head -1")
 	run("printf 'int main(){return 0;}' > a.c && gcc a.c -o a && ./a && rm a a.c")
+	// Playwright: headless Chromium from Python and Node, Chinese text renders.
+	run(`python -c "
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    b = p.chromium.launch(); pg = b.new_page()
+    pg.set_content('<h1>你好 playwright</h1>'); pg.screenshot(path='shot.png')
+    assert pg.inner_text('h1') == '你好 playwright'; b.close()
+" && test -s shot.png`)
+	run(`node -e "require('playwright').chromium.launch().then(async b => { const p = await b.newPage(); await p.setContent('<b>ok</b>'); console.log(await p.innerText('b')); await b.close() })"`)
 	if out := run("curl -s -o /dev/null -w '%{http_code}' -m 20 $NPM_CONFIG_REGISTRY || true"); !strings.HasPrefix(out, "200") {
 		t.Skip("npm registry not reachable: ", out)
 	}

@@ -11,6 +11,8 @@ ARG PIP_INDEX=""
 #   --build-arg NODE_MIRROR=https://npmmirror.com/mirrors/node --build-arg NPM_REGISTRY=https://registry.npmmirror.com
 ARG NODE_MIRROR="https://nodejs.org/dist"
 ARG NPM_REGISTRY=""
+#   --build-arg PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright
+ARG PLAYWRIGHT_DOWNLOAD_HOST=""
 RUN if [ -n "$APT_MIRROR" ]; then sed -i "s|deb.debian.org|$APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; fi
 
 RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\n' > /etc/apt/apt.conf.d/80retries
@@ -65,6 +67,18 @@ RUN arch=$(dpkg --print-architecture | sed 's/amd64/x64/') \
     && npm cache clean --force && node -v && pnpm -v && yarn -v
 # uv (fast Python package/project manager).
 RUN pip install ${PIP_INDEX:+-i $PIP_INDEX} uv==0.13.6 && uv --version
+# Playwright + Chromium for Python and Node (same version, so both use the
+# browser installed here). Projects that install playwright themselves must
+# pin this version: the browser folder is read-only at run time.
+ARG PLAYWRIGHT_VERSION=1.64.1
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright NODE_PATH=/usr/local/lib/node_modules
+RUN pip install ${PIP_INDEX:+-i $PIP_INDEX} playwright==$PLAYWRIGHT_VERSION \
+    && if [ -n "$PLAYWRIGHT_DOWNLOAD_HOST" ]; then export PLAYWRIGHT_DOWNLOAD_HOST; fi \
+    && playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* /tmp/*
+# --force: replaces pip's `playwright` command with Node's (same version).
+RUN npm install -g --force ${NPM_REGISTRY:+--registry=$NPM_REGISTRY} playwright@$PLAYWRIGHT_VERSION \
+    && npm cache clean --force
 # Installs and caches go into the workspace (the root filesystem is read-only
 # and /home/bot is a small tmpfs), so they survive between commands.
 ENV NPM_CONFIG_PREFIX=/workspace/.npm-global \

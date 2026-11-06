@@ -24,7 +24,7 @@ go run ./cmd/icedot-server
 | `SANDBOX_NETWORK` | `public` | `public`：经代理访问公网 80/443，拒绝内网/本机/云元数据等地址；`none`：断网 |
 | `SANDBOX_ALLOW_HOSTS` | 空 | 只允许访问这些域名（逗号分隔，含子域名）；空＝任意公网 |
 | `SANDBOX_ALLOW_CIDRS` | 空 | 额外当作公网的地址段。本机 DNS 是代理软件的 fake-IP 模式（域名解析到 198.18.x）时设为 `198.18.0.0/15`，代价是代理软件背后的真实地址检查不到 |
-| `MAX_STEPS` | `16` | 每轮最多调用模型次数（最后一次不给工具，强制作答） |
+| `MAX_STEPS` | `50` | 每轮最多调用模型次数（最后一次禁止调用工具，让模型总结进度） |
 | `TURN_TIMEOUT` | `10m` | 单轮总时长上限（Go duration 格式），超时后停止并标记为「已超时」 |
 | `ICEDOT_ADDR` / `ICEDOT_DATA_DIR` | `:8080` / `./data` | |
 
@@ -49,9 +49,10 @@ docker build -t icedot-sandbox:3 server/sandbox \
   --build-arg APT_MIRROR=mirrors.ustc.edu.cn \
   --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple \
   --build-arg NODE_MIRROR=https://npmmirror.com/mirrors/node \
-  --build-arg NPM_REGISTRY=https://registry.npmmirror.com
+  --build-arg NPM_REGISTRY=https://registry.npmmirror.com \
+  --build-arg PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright
 ```
 
-镜像（约 2.2GB）内有 Python 3.12（weasyprint、python-pptx、python-docx、openpyxl、matplotlib、pandas、pypdf 等）和 uv、Node.js 22（npm、pnpm、yarn）、gcc/g++/make、git、curl、ripgrep、fd、sqlite3、pandoc、ffmpeg、imagemagick、Noto CJK 字体，以及出口代理 `egress.py`。根文件系统只读，pip / npm -g / uv 的安装和缓存都放在工作区（`.pydeps`、`.npm-global`、`.cache`），所以会一直保留。`NPM_REGISTRY` 构建参数同时成为运行时 npm/pnpm/yarn 的默认源。服务启动时会创建内部网络 `icedot-sandbox` 并（重新）启动代理容器 `icedot-egress`。工作区在 `$ICEDOT_DATA_DIR/workspaces/<bot id>`。
+镜像（约 3.1GB）内有 Python 3.12（weasyprint、python-pptx、python-docx、openpyxl、matplotlib、pandas、pypdf 等）和 uv、Node.js 22（npm、pnpm、yarn）、gcc/g++/make、git、curl、ripgrep、fd、sqlite3、pandoc、ffmpeg、imagemagick、Playwright + Chromium（Python 和 Node 共用同一版本的浏览器）、Noto CJK 字体，以及出口代理 `egress.py`。根文件系统只读，pip / npm -g / uv 的安装和缓存都放在工作区（`.pydeps`、`.npm-global`、`.cache`），所以会一直保留。`NPM_REGISTRY` 构建参数同时成为运行时 npm/pnpm/yarn 的默认源。服务启动时会创建内部网络 `icedot-sandbox` 并（重新）启动代理容器 `icedot-egress`。工作区在 `$ICEDOT_DATA_DIR/workspaces/<bot id>`。
 
 内置技能：`pdf`（Markdown → PDF）、`pptx`（JSON → PPT）、`travel-planner`、`weekly-report`、`meeting-minutes`。新增内置技能：在 `skills/` 下建目录写符合 Agent Skills 规范的 `SKILL.md`（可带 `scripts/` 等），重启服务即可。用户也可以在对话里让 bot 自己安装技能（GitHub 地址，或让 bot 自己写），装在 `$ICEDOT_DATA_DIR/skills/<用户>/` 下，见 docs/api.md「技能」。

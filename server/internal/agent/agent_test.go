@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -170,5 +171,37 @@ func TestSkillsInPromptAndTools(t *testing.T) {
 	msgs, _ = r.buildContext(ctx, fresh)
 	if strings.Contains(msgs[0].Content, "# 技能") {
 		t.Fatal("no skills section when none enabled")
+	}
+}
+
+// greedyProvider calls a tool whenever it may, and records the last request.
+type greedyProvider struct{ last *llm.Request }
+
+func (g greedyProvider) Chat(ctx context.Context, req llm.Request, onText func(string)) (llm.Response, error) {
+	*g.last = req
+	if req.NoToolCalls {
+		return llm.Response{Text: "总结", ToolCalls: []llm.ToolCall{{ID: "x", Name: "get_current_time", Arguments: "{}"}}}, nil
+	}
+	return llm.Response{ToolCalls: []llm.ToolCall{{ID: fmt.Sprint(len(req.Messages)), Name: "get_current_time", Arguments: "{}"}}}, nil
+}
+
+// On the last step the tools stay listed but calls are off, the model is told
+// why, and any call it still makes is dropped.
+func TestLastStepKeepsToolsButForbidsCalls(t *testing.T) {
+	var last llm.Request
+	r, st, bot := newRunner(t, greedyProvider{&last}, Options{MaxSteps: 3})
+	ch, _, err := r.Send(context.Background(), bot.UserID, bot, "hi", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range ch {
+	}
+	if !last.NoToolCalls || len(last.Tools) == 0 || !strings.Contains(last.Messages[len(last.Messages)-1].Content, "上限") {
+		t.Fatalf("last request: notools=%v tools=%d", last.NoToolCalls, len(last.Tools))
+	}
+	msgs, _, _ := st.Messages(context.Background(), bot.ID, "", 50)
+	end := msgs[len(msgs)-1]
+	if end.Role != "assistant" || end.Text != "总结" || len(end.ToolCalls) != 0 {
+		t.Fatalf("final message: %+v", end)
 	}
 }
