@@ -43,7 +43,7 @@ go vet ./... && go test -race ./...
 ```bash
 # 构建一次（国内网络可加镜像参数）
 docker build -t icedot-sandbox:1 server/sandbox \
-  --build-arg APT_MIRROR=mirrors.aliyun.com \
+  --build-arg APT_MIRROR=mirrors.ustc.edu.cn \
   --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple
 ```
 

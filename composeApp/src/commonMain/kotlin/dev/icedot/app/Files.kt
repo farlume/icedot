@@ -100,7 +100,7 @@ fun FileCard(app: AppController, attachment: Attachment) {
         scope.launch {
             try {
                 val bytes = app.api.download(attachment)
-                actions.share(attachment.displayName, attachment.mime, bytes)
+                actions.open(attachment.displayName, attachment.mime, bytes)
             } catch (e: ApiException) {
                 app.report(e)
             } catch (e: Exception) {
@@ -141,7 +141,7 @@ fun FileCard(app: AppController, attachment: Attachment) {
 
     if (preview) {
         TextPreviewDialog(app, attachment, onShare = { bytes ->
-            actions.open(attachment.displayName, attachment.mime, bytes)
+            actions.share(attachment.displayName, attachment.mime, bytes)
         }) { preview = false }
     }
 }

@@ -28,9 +28,14 @@ fun toolLabel(app: AppController, name: String?, arguments: String?, running: Bo
     return if (running) "$label…" else label
 }
 
-/** "python /skills/pdf/scripts/md2pdf.py a.md b.pdf" → "md2pdf.py"; otherwise the first word. */
-private fun commandSummary(cmd: String): String {
-    val words = cmd.trim().split(Regex("\\s+"))
-    val script = words.firstOrNull { it.endsWith(".py") || it.endsWith(".sh") || it.endsWith(".js") }
-    return (script ?: words.firstOrNull() ?: "").substringAfterLast('/')
+/**
+ * "cd /workspace && python /skills/pdf/scripts/md2pdf.py a.md b.pdf" → "md2pdf.py";
+ * otherwise the first word of the first command that isn't a cd/mkdir.
+ */
+internal fun commandSummary(cmd: String): String {
+    val parts = cmd.split("&&", ";", "|", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+    val words = parts.flatMap { it.split(Regex("\\s+")) }
+    words.firstOrNull { it.endsWith(".py") || it.endsWith(".sh") || it.endsWith(".js") }?.let { return it.substringAfterLast('/') }
+    val main = parts.firstOrNull { p -> p.split(Regex("\\s+")).first() !in setOf("cd", "mkdir", "set", "export") } ?: parts.firstOrNull() ?: ""
+    return main.split(Regex("\\s+")).first().substringAfterLast('/')
 }

@@ -168,6 +168,12 @@ data class Skill(
     val description: String = "",
 ) {
     val displayTitle: String get() = title.ifBlank { name }
+
+    /** First sentence of the description: what it does, without the "use when…" hints meant for the model. */
+    val summary: String get() {
+        val i = description.indexOf('。')
+        return if (i in 0 until description.lastIndex) description.substring(0, i + 1) else description
+    }
 }
 
 @Serializable

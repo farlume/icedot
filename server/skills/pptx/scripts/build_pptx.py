@@ -102,7 +102,9 @@ class Deck:
             textbox(s, 0.6, 7.0, 8, 0.3, self.footer, 10, MUTED)
         textbox(s, 11.9, 7.0, 0.85, 0.3, str(self.n), 10, MUTED, align=PP_ALIGN.RIGHT)
 
-    def bullets_into(self, s, x, y, w, h, items, size=20):
+    def bullets_into(self, s, x, y, w, h, items, size=None):
+        if size is None:  # fewer points, larger type, so short slides don't look empty
+            size = 26 if len(items) <= 3 else 24 if len(items) <= 5 else 21
         if len(items) > 6:
             warnings.append(f"第 {self.n} 页要点 {len(items)} 条（建议 ≤ 6）")
         tb = s.shapes.add_textbox(inch(x), inch(y), inch(w), inch(h))
@@ -114,8 +116,8 @@ class Deck:
             if vlen(text) > 80:
                 warnings.append(f"第 {self.n} 页要点过长：{text[:16]}…")
             p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-            p.line_spacing = 1.2
-            p.space_after = Pt(10 if not sub else 6)
+            p.line_spacing = 1.25
+            p.space_after = Pt(size * 0.7 if not sub else size * 0.35)
             p.level = 1 if sub else 0
             bullet = p.add_run()
             set_font(bullet, size - 2 if sub else size, self.accent if not sub else MUTED, True)
@@ -170,7 +172,7 @@ class Deck:
     def bullets(self, d):
         s = self.new()
         self.chrome(s, d.get("title", ""))
-        self.bullets_into(s, 0.95, 1.65, 11.4, 5.1, d.get("bullets", []))
+        self.bullets_into(s, 0.95, 1.75, 11.4, 5.0, d.get("bullets", []))
         return s
 
     def two_column(self, d):
@@ -182,7 +184,8 @@ class Deck:
             rect(s, x, 1.65, 5.8, 5.0, BG_SOFT, MSO_SHAPE.ROUNDED_RECTANGLE).adjustments[0] = 0.04
             rect(s, x, 1.65, 5.8, 0.08, self.accent)
             textbox(s, x + 0.35, 1.9, 5.1, 0.6, col.get("heading", ""), 22, INK, True)
-            self.bullets_into(s, x + 0.35, 2.6, 5.1, 3.9, col.get("bullets", []), 17)
+            n = len(col.get("bullets", []))
+            self.bullets_into(s, x + 0.35, 2.7, 5.1, 3.8, col.get("bullets", []), 21 if n <= 4 else 18)
         return s
 
     def stats(self, d):

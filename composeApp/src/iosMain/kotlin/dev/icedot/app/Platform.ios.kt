@@ -87,16 +87,13 @@ actual fun rememberFileActions(): FileActions = remember {
         override fun open(name: String, mime: String, bytes: ByteArray) {
             val url = tempFile(name, bytes)
             val vc = topViewController() ?: return
-            // QuickLook previews PDF, Office documents, images and text, and has its own share button.
-            if (QLPreviewController.canPreviewItem(url as QLPreviewItemProtocol)) {
-                val source = PreviewSource(url)
-                currentPreview = source // the data source is held weakly
-                val ql = QLPreviewController()
-                ql.dataSource = source
-                vc.presentViewController(ql, animated = true, completion = null)
-            } else {
-                share(name, mime, bytes)
-            }
+            // QuickLook previews PDF, Office documents, images and text, and has its own
+            // share button; for anything it can't render it still shows the file and offers sharing.
+            val source = PreviewSource(PreviewItem(url, name))
+            currentPreview = source // the data source is held weakly
+            val ql = QLPreviewController()
+            ql.dataSource = source
+            vc.presentViewController(ql, animated = true, completion = null)
         }
 
         override fun share(name: String, mime: String, bytes: ByteArray) {
@@ -119,8 +116,15 @@ private fun tempFile(name: String, bytes: ByteArray): platform.Foundation.NSURL 
 
 private var currentPreview: PreviewSource? = null
 
-private class PreviewSource(private val url: platform.Foundation.NSURL) : platform.darwin.NSObject(), QLPreviewControllerDataSourceProtocol {
+// NSURL conforms to QLPreviewItem only through an Objective-C category, which
+// Kotlin/Native casts don't see, so wrap it in an explicit implementation.
+private class PreviewItem(private val url: platform.Foundation.NSURL, private val title: String) :
+    platform.darwin.NSObject(), QLPreviewItemProtocol {
+    override fun previewItemURL(): platform.Foundation.NSURL = url
+    override fun previewItemTitle(): String = title
+}
+
+private class PreviewSource(private val item: PreviewItem) : platform.darwin.NSObject(), QLPreviewControllerDataSourceProtocol {
     override fun numberOfPreviewItemsInPreviewController(controller: QLPreviewController): Long = 1
-    override fun previewController(controller: QLPreviewController, previewItemAtIndex: Long): QLPreviewItemProtocol =
-        url as QLPreviewItemProtocol
+    override fun previewController(controller: QLPreviewController, previewItemAtIndex: Long): QLPreviewItemProtocol = item
 }

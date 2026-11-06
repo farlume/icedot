@@ -68,6 +68,40 @@ li.task { list-style: none; margin-left: -14pt; }
 """
 
 
+LIST_ITEM = re.compile(r"^( *)([-*+]|\d{1,9}[.)])( +)(.*)$")
+FENCE = re.compile(r"^ {0,3}(```|~~~)")
+
+
+def normalize_lists(src):
+    """Python-Markdown needs 4-space indents for nested lists; models often
+    use 2 or 3. Re-indent list items (and their continuation lines) by depth."""
+    out, stack, in_fence, shift = [], [], False, 0
+    for line in src.split("\n"):
+        if FENCE.match(line):
+            in_fence = not in_fence
+        if in_fence:
+            out.append(line)
+            continue
+        m = LIST_ITEM.match(line)
+        if m:
+            indent = len(m.group(1))
+            while stack and stack[-1] > indent:
+                stack.pop()
+            if not stack or stack[-1] < indent:
+                stack.append(indent)
+            depth = len(stack) - 1
+            shift = depth * 4 - indent
+            out.append(" " * (depth * 4) + m.group(2) + " " + m.group(4))
+        elif line.strip() == "":
+            out.append(line)
+        elif stack and line.startswith(" "):
+            out.append(" " * max(len(line) - len(line.lstrip()) + shift, 0) + line.lstrip())
+        else:
+            stack, shift = [], 0
+            out.append(line)
+    return "\n".join(out)
+
+
 def tasks(body):
     body = re.sub(r"<li>\[ \]\s*", '<li class="task">☐ ', body)
     return re.sub(r"<li>\[[xX]\]\s*", '<li class="task">☑ ', body)
@@ -89,7 +123,7 @@ def main():
         src = f.read()
     md = markdown.Markdown(extensions=["tables", "fenced_code", "codehilite", "sane_lists", "toc", "attr_list", "md_in_html"],
                            extension_configs={"codehilite": {"guess_lang": False}, "toc": {"toc_depth": "2-3"}})
-    body = tasks(md.convert(src))
+    body = tasks(md.convert(normalize_lists(src)))
 
     title = a.title
     if not title:

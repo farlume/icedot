@@ -36,6 +36,9 @@ kotlin {
         androidMain.dependencies {
             implementation("androidx.activity:activity-compose:1.11.0")
         }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")

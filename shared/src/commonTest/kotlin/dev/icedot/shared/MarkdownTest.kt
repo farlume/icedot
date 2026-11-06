@@ -87,3 +87,18 @@ class MarkdownTest {
         assertEquals("Mapo Tofu\nA · B\n1 · 2\n• one\n• two", plain)
     }
 }
+
+class SkillTest {
+    @Test
+    fun summaryIsFirstSentence() {
+        assertEquals("生成 PDF。", Skill("pdf", description = "生成 PDF。用户要 PDF 时使用。").summary)
+        assertEquals("没有句号", Skill("x", description = "没有句号").summary)
+        assertEquals("只有一句。", Skill("x", description = "只有一句。").summary)
+    }
+
+    @Test
+    fun draftAlwaysCarriesSkills() {
+        assertTrue(draftJson(BotDraft("a", "round", "#111111")).contains("\"skills\":null"))
+        assertTrue(draftJson(BotDraft("a", "round", "#111111", skills = listOf("pdf"))).contains("\"skills\":[\"pdf\"]"))
+    }
+}

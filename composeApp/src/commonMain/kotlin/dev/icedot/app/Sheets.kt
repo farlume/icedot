@@ -219,7 +219,7 @@ private fun SkillRow(skill: Skill, checked: Boolean, onChange: (Boolean) -> Unit
     ) {
         Column(Modifier.weight(1f)) {
             Text(skill.displayTitle, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
-            Text(skill.description, fontSize = 13.sp, color = Palette.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(skill.summary, fontSize = 13.sp, color = Palette.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(12.dp))
         Switch(
@@ -259,7 +259,7 @@ fun AppsSheet(app: AppController, onDismiss: () -> Unit) {
                             if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = Palette.Chip)
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                                 Text(sk.displayTitle, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
-                                Text(sk.description, fontSize = 13.sp, color = Palette.Muted)
+                                Text(sk.summary, fontSize = 13.sp, color = Palette.Muted)
                             }
                         }
                     }

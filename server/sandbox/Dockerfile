@@ -5,18 +5,26 @@ FROM python:3.12-slim-bookworm
 ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 LANG=C.UTF-8
 
 # Optional mirrors, e.g.
-#   --build-arg APT_MIRROR=mirrors.aliyun.com --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple
+#   --build-arg APT_MIRROR=mirrors.ustc.edu.cn --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple
 ARG APT_MIRROR=""
 ARG PIP_INDEX=""
 RUN if [ -n "$APT_MIRROR" ]; then sed -i "s|deb.debian.org|$APT_MIRROR|g" /etc/apt/sources.list.d/debian.sources; fi
 
-# CJK fonts, the native libraries WeasyPrint needs (Pango/HarfBuzz), and
-# LibreOffice (headless) to render Office files to PDF/PNG for checking.
+RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "60";\n' > /etc/apt/apt.conf.d/80retries
+
+# Native libraries WeasyPrint needs (Pango/HarfBuzz), PDF tools, and
+# LibreOffice (headless) to convert/render Office files. Separate layers so a
+# flaky download only redoes its own step.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        fonts-noto-cjk fonts-noto-color-emoji fonts-dejavu-core \
         libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
-        poppler-utils fontconfig curl jq zip unzip \
+        poppler-utils fontconfig fonts-dejavu-core curl jq zip unzip \
+    && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
         libreoffice-impress libreoffice-writer libreoffice-calc \
+    && rm -rf /var/lib/apt/lists/*
+# CJK + emoji fonts (large download).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-noto-cjk fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* && fc-cache -f
 
 # Document toolchain used by the built-in skills (and free for bots to use).
@@ -27,6 +35,12 @@ RUN pip install ${PIP_INDEX:+-i $PIP_INDEX} \
 
 # Unprivileged user; /workspace is the bot's workspace (bind-mounted).
 RUN useradd -m -u 1000 bot && mkdir -p /workspace && chown bot /workspace
-RUN mkdir -p /home/bot/.config/matplotlib && echo "font.sans-serif: Noto Sans CJK SC, DejaVu Sans" > /home/bot/.config/matplotlib/matplotlibrc && chown -R bot /home/bot/.config
+# matplotlib only reads the first face of a .ttc (Noto Sans CJK JP), so pull
+# the Simplified Chinese faces out as standalone fonts.
+RUN python -c 'from fontTools.ttLib import TTCollection as C; [f.save("/usr/local/share/fonts/NotoSansCJKsc-%s.otf" % w) for w in ("Regular", "Bold") for f in C("/usr/share/fonts/opentype/noto/NotoSansCJK-%s.ttc" % w).fonts if f["name"].getDebugName(1) == "Noto Sans CJK SC"]' \
+    && ls /usr/local/share/fonts/NotoSansCJKsc-Regular.otf && fc-cache -f
+# /home/bot is a tmpfs at run time, so system-wide config lives in /etc.
+RUN printf 'font.family: sans-serif\nfont.sans-serif: Noto Sans CJK SC, DejaVu Sans\naxes.unicode_minus: False\n' > /etc/matplotlibrc
+ENV MATPLOTLIBRC=/etc/matplotlibrc MPLCONFIGDIR=/tmp/matplotlib
 USER bot
 WORKDIR /workspace
