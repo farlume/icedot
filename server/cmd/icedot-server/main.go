@@ -17,7 +17,9 @@ import (
 	"icedot.local/server/internal/files"
 	"icedot.local/server/internal/httpapi"
 	"icedot.local/server/internal/llm"
+	"icedot.local/server/internal/mcp"
 	"icedot.local/server/internal/sandbox"
+	"icedot.local/server/internal/secret"
 	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
 	"icedot.local/server/internal/websearch"
@@ -94,6 +96,16 @@ func run(log *slog.Logger) error {
 			opts.Sandbox = sb
 		}
 	}
+
+	box, err := secret.Load(os.Getenv("ICEDOT_SECRET_KEY"), filepath.Join(cfg.DataDir, "secret.key"))
+	if err != nil {
+		return err
+	}
+	allow, err := mcp.ParseCIDRs(cfg.SandboxCIDRs)
+	if err != nil {
+		return fmt.Errorf("SANDBOX_ALLOW_CIDRS: %w", err)
+	}
+	opts.Connectors = agent.NewConnectors(st, box, mcp.SafeHTTPClient(allow, 3*time.Minute))
 
 	fs := &files.Service{Dir: filepath.Join(cfg.DataDir, "files"), Store: st}
 	runner := agent.NewRunner(st, fs, provider, images, opts, log)

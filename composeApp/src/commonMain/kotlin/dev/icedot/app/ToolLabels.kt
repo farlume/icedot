@@ -26,7 +26,11 @@ fun toolLabel(app: AppController, name: String?, arguments: String?, running: Bo
         "read_file" -> "查看文件" to arg("path")?.substringAfterLast('/')
         "run_command" -> "运行代码" to arg("command")?.let(::commandSummary)
         null -> "工具" to null
-        else -> name to null
+        else -> if ("__" in name) {
+            // A connected app's tool: "server__tool".
+            val server = name.substringBefore("__")
+            (app.skillForServer(server)?.displayTitle ?: server) to name.substringAfter("__")
+        } else name to null
     }
     val label = if (detail != null) "$verb · ${detail.take(40)}" else verb
     return if (running) "$label…" else label

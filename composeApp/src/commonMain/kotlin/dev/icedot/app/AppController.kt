@@ -156,6 +156,32 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
         }
     }
 
+    /** Connects a skill's apps; returns an error message, or null on success. */
+    suspend fun connectSkill(name: String, values: Map<String, String>): String? =
+        try {
+            val s = api.connectSkill(name, values)
+            skills = skills?.map { if (it.name == name) s else it }
+            toast = "已连接「${s.displayTitle}」"
+            null
+        } catch (e: ApiException) {
+            if (e.code == "connect_failed") e.message else e.userMessage()
+        }
+
+    fun disconnectSkill(name: String) {
+        scope.launch {
+            try {
+                api.disconnectSkill(name)
+                skills = skills?.map { if (it.name == name) it.copy(connected = false) else it }
+                toast = "已断开"
+            } catch (e: ApiException) {
+                report(e)
+            }
+        }
+    }
+
+    /** The skill whose connector has an MCP server of this name. */
+    fun skillForServer(server: String): Skill? = skills?.firstOrNull { s -> s.connector?.servers?.any { it.name == server } == true }
+
     fun skillTitle(name: String): String = skills?.firstOrNull { it.name == name }?.displayTitle ?: name
 
     fun upsertBot(bot: Bot) {

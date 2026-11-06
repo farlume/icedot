@@ -26,6 +26,9 @@ type ToolResult struct {
 type toolEnv struct {
 	userID string
 	bot    *store.Bot
+	// approve shows ap to the user and waits for the decision (true =
+	// allowed). text is the tool message shown while waiting.
+	approve func(ctx context.Context, ap *store.Approval, text string) (bool, error)
 }
 
 type tool struct {

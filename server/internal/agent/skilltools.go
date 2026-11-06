@@ -99,6 +99,7 @@ func (r *Runner) skillTools() []tool {
 						b.WriteString("- " + f + "\n")
 					}
 				}
+				b.WriteString(r.connectorSection(ctx, env, s))
 				return ToolResult{Text: b.String()}, nil
 			},
 		},
@@ -201,9 +202,23 @@ func (r *Runner) installSkill(ctx context.Context, env toolEnv, args json.RawMes
 		Skill: &store.SkillInfo{
 			Name: s.Name, Title: s.Title, Description: s.Description,
 			Compatibility: s.Compatibility, License: s.License,
-			From: from, Files: append([]string{"SKILL.md"}, s.Files...), Replaces: st.Replaces,
+			From: from, Files: append([]string{"SKILL.md"}, s.Files...), Replaces: st.Replaces, Connects: connectHosts(s),
 		},
 	}}, nil
+}
+
+// connectHosts lists the hosts a skill's MCP servers live on.
+func connectHosts(s *skills.Skill) []string {
+	if s.Connector == nil {
+		return nil
+	}
+	var out []string
+	for _, srv := range s.Connector.Servers {
+		if !slices.Contains(out, srv.Host) {
+			out = append(out, srv.Host)
+		}
+	}
+	return out
 }
 
 // gitOrigin returns the remote URL when src sits in a git checkout at or
@@ -239,6 +254,9 @@ func (r *Runner) ResolveApproval(ctx context.Context, userID, id string, approve
 	if ap.Status != store.ApprovalPending {
 		return m, ErrApprovalDone
 	}
+	if ap.Kind == "mcp_call" {
+		return r.resolveToolCall(ctx, m, approve)
+	}
 	name := ""
 	if ap.Skill != nil {
 		name = ap.Skill.Name
@@ -265,6 +283,36 @@ func (r *Runner) ResolveApproval(ctx context.Context, userID, id string, approve
 	}
 	if err := r.store.UpdateMessage(ctx, m); err != nil {
 		return nil, err
+	}
+	return m, nil
+}
+
+// resolveToolCall hands the user's decision to the tool waiting for it. A
+// request whose turn has ended (stopped, restarted) can no longer run.
+func (r *Runner) resolveToolCall(ctx context.Context, m *store.Message, approve bool) (*store.Message, error) {
+	r.mu.Lock()
+	ch := r.waiters[m.Approval.ID]
+	r.mu.Unlock()
+	ap := m.Approval
+	switch {
+	case ch == nil:
+		ap.Status, ap.Error = store.ApprovalFailed, "这次请求已经失效（回复已结束）"
+		m.Text = "没有得到用户确认，操作没有执行。"
+	case approve:
+		ap.Status = store.ApprovalApproved
+		m.Text = "用户已允许，正在执行……"
+	default:
+		ap.Status = store.ApprovalRejected
+		m.Text = "用户拒绝了这个操作，没有执行。"
+	}
+	if err := r.store.UpdateMessage(ctx, m); err != nil {
+		return nil, err
+	}
+	if ch != nil {
+		select {
+		case ch <- approve:
+		default:
+		}
 	}
 	return m, nil
 }

@@ -20,6 +20,7 @@ go run ./cmd/icedot-server
 | `IMAGE_MODEL` / `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_SIZE` | – | 配置后启用 `generate_image`（OpenAI 兼容 `/images/generations`） |
 | `SEARCH` | `bing` | `web_search` 的搜索源：`bing` 抓取 Bing 结果页（免 Key，但页面改版或被限流时会失败）；`off` 关闭 |
 | `VIDEO_MODEL` / `VIDEO_BASE_URL` / `VIDEO_API_KEY` | – / 同 IMAGE_* | 方舟 Seedance 模型或接入点 ID（ep-…），配置后启用 `generate_video`（异步任务，单次最长 8 分钟，生成的 mp4 自动交付并复制到工作区 `videos/`） |
+| `ICEDOT_SECRET_KEY` | 自动生成 | 加密用户连接凭证的 32 字节密钥（base64）；不设置时自动生成并保存在 `$ICEDOT_DATA_DIR/secret.key`，丢失后已保存的凭证需要重新连接 |
 | `VIDEO_AUDIO` | `true` | 视频模型能否出声音。Seedance 1.x 不能，设为 `false`，工具会说明是无声视频 |
 | `CONTEXT_TOKENS` | `128000` | 未压缩历史超过此估算值时，把较早部分合并进摘要 |
 | `SKILLS_DIR` | `./skills` | 技能目录，每个子目录一个 `SKILL.md`（见 docs/api.md「技能」），启动时加载 |
@@ -58,4 +59,4 @@ docker build -t icedot-sandbox:3 server/sandbox \
 
 镜像（约 3.1GB）内有 Python 3.12（weasyprint、python-pptx、python-docx、openpyxl、matplotlib、pandas、pypdf 等）和 uv、Node.js 22（npm、pnpm、yarn）、gcc/g++/make、git、curl、ripgrep、fd、sqlite3、pandoc、ffmpeg、imagemagick、Playwright + Chromium（Python 和 Node 共用同一版本的浏览器）、Noto CJK 字体，以及出口代理 `egress.py`。根文件系统只读，pip / npm -g / uv 的安装和缓存都放在工作区（`.pydeps`、`.npm-global`、`.cache`），所以会一直保留。`NPM_REGISTRY` 构建参数同时成为运行时 npm/pnpm/yarn 的默认源。服务启动时会创建内部网络 `icedot-sandbox` 并（重新）启动代理容器 `icedot-egress`。工作区在 `$ICEDOT_DATA_DIR/workspaces/<bot id>`。
 
-内置技能：`pdf`（Markdown → PDF）、`pptx`（JSON → PPT）、`short-video`（分镜 → 逐镜生成 → ffmpeg 拼接，需要 `VIDEO_MODEL`）、`travel-planner`、`weekly-report`、`meeting-minutes`。新增内置技能：在 `skills/` 下建目录写符合 Agent Skills 规范的 `SKILL.md`（可带 `scripts/` 等），重启服务即可。用户也可以在对话里让 bot 自己安装技能（GitHub 地址，或让 bot 自己写），装在 `$ICEDOT_DATA_DIR/skills/<用户>/` 下，见 docs/api.md「技能」。
+内置技能：`pdf`（Markdown → PDF）、`pptx`（JSON → PPT）、`short-video`（分镜 → 逐镜生成 → ffmpeg 拼接，需要 `VIDEO_MODEL`）、`travel-planner`、`weekly-report`、`meeting-minutes`；连接应用：`deepwiki`（GitHub 项目文档）、`amap`（高德地图，用户填自己的 Key）。技能目录里放 `.mcp.json` 就能连接远程 MCP 服务器，见 docs/api.md「连接应用」。新增内置技能：在 `skills/` 下建目录写符合 Agent Skills 规范的 `SKILL.md`（可带 `scripts/` 等），重启服务即可。用户也可以在对话里让 bot 自己安装技能（GitHub 地址，或让 bot 自己写），装在 `$ICEDOT_DATA_DIR/skills/<用户>/` 下，见 docs/api.md「技能」。

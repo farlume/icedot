@@ -233,7 +233,7 @@ private fun SkillRow(skill: Skill, checked: Boolean, onChange: (Boolean) -> Unit
     }
 }
 
-/** 技能与应用：列出服务端提供的技能；第三方应用连接以后接入。 */
+/** 技能与应用：服务端的技能，以及带 MCP 连接的应用（插件）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppsSheet(app: AppController, onDismiss: () -> Unit) {
@@ -255,11 +255,12 @@ fun AppsSheet(app: AppController, onDismiss: () -> Unit) {
                     fontSize = 13.sp, color = Palette.Muted, modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp),
                 )
                 val skills = app.skills
+                val plain = skills?.filterNot { it.isApp }
                 when {
                     skills == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(16.dp), color = Palette.Ink, strokeWidth = 2.dp)
-                    skills.isEmpty() -> Text("服务端还没有配置技能", color = Palette.Muted, fontSize = 14.sp, modifier = Modifier.padding(4.dp))
+                    plain.isNullOrEmpty() -> Text("服务端还没有配置技能", color = Palette.Muted, fontSize = 14.sp, modifier = Modifier.padding(4.dp))
                     else -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Palette.Surface)) {
-                        skills.forEachIndexed { i, sk ->
+                        plain.forEachIndexed { i, sk ->
                             if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = Palette.Chip)
                             var confirm by remember(sk.name) { mutableStateOf(false) }
                             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -294,18 +295,7 @@ fun AppsSheet(app: AppController, onDismiss: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(24.dp))
-                Text("连接应用", fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp))
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(20.dp)).background(Palette.Surface).padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Outlined.Apps, null, tint = Palette.Faint, modifier = Modifier.size(28.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("即将推出", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("以后可以把邮箱、日历、笔记等应用连接给 Bot 使用。", color = Palette.Muted, fontSize = 13.sp)
-                    }
-                }
+                ConnectedApps(app, skills.orEmpty().filter { it.isApp })
                 Spacer(Modifier.height(24.dp))
             }
         }

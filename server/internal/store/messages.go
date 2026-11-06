@@ -68,10 +68,23 @@ const (
 // (today: installing a skill).
 type Approval struct {
 	ID     string     `json:"id"`
-	Kind   string     `json:"kind"` // "install_skill"
+	Kind   string     `json:"kind"` // "install_skill" or "mcp_call"
 	Status string     `json:"status"`
 	Skill  *SkillInfo `json:"skill,omitempty"`
+	Tool   *ToolInfo  `json:"tool,omitempty"`
 	Error  string     `json:"error,omitempty"`
+}
+
+// ToolInfo describes a connector tool call waiting for the user's OK.
+type ToolInfo struct {
+	Skill       string `json:"skill"`
+	SkillTitle  string `json:"skill_title"`
+	Server      string `json:"server"`
+	Host        string `json:"host"`
+	Tool        string `json:"tool"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Arguments   string `json:"arguments"` // pretty-printed JSON
 }
 
 // SkillInfo describes a skill waiting to be installed.
@@ -83,7 +96,8 @@ type SkillInfo struct {
 	License       string   `json:"license,omitempty"`
 	From          string   `json:"from"`
 	Files         []string `json:"files"`
-	Replaces      bool     `json:"replaces"` // an installed skill of this name will be replaced
+	Connects      []string `json:"connects,omitempty"` // hosts of the skill's MCP servers
+	Replaces      bool     `json:"replaces"`           // an installed skill of this name will be replaced
 }
 
 func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {

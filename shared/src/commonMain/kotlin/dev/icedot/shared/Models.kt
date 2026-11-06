@@ -132,10 +132,25 @@ data class Approval(
     /** pending · approved · rejected · failed */
     val status: String = "pending",
     val skill: SkillInfo? = null,
+    /** kind "mcp_call": a connected app's action the bot wants to run. */
+    val tool: ToolInfo? = null,
     val error: String? = null,
 ) {
     val pending: Boolean get() = status == "pending"
 }
+
+@Serializable
+data class ToolInfo(
+    val skill: String = "",
+    @SerialName("skill_title") val skillTitle: String = "",
+    val server: String = "",
+    val host: String = "",
+    val tool: String = "",
+    val title: String = "",
+    val description: String? = null,
+    /** Pretty-printed JSON arguments. */
+    val arguments: String = "",
+)
 
 @Serializable
 data class SkillInfo(
@@ -146,6 +161,8 @@ data class SkillInfo(
     val license: String? = null,
     val from: String = "",
     val files: List<String> = emptyList(),
+    /** Hosts of the MCP servers the skill connects to. */
+    val connects: List<String> = emptyList(),
     val replaces: Boolean = false,
 )
 
@@ -197,7 +214,12 @@ data class Skill(
     val description: String = "",
     /** "builtin" (comes with the server) or "user" (installed by one of the user's bots). */
     val source: String = "builtin",
+    /** Remote MCP servers the skill brings (its .mcp.json); null for plain skills. */
+    val connector: Connector? = null,
+    /** For skills with a connector: whether this user has filled in what it needs. */
+    val connected: Boolean? = null,
 ) {
+    val isApp: Boolean get() = connector != null
     val displayTitle: String get() = title.ifBlank { name }
     val installed: Boolean get() = source == "user"
 
@@ -209,6 +231,27 @@ data class Skill(
         return if (end < description.length) description.substring(0, end) else description
     }
 }
+
+@Serializable
+data class Connector(
+    val servers: List<ConnectorServer> = emptyList(),
+    val credentials: List<Credential> = emptyList(),
+)
+
+@Serializable
+data class ConnectorServer(val name: String, val host: String = "")
+
+@Serializable
+data class Credential(
+    val name: String,
+    val title: String = "",
+    val help: String? = null,
+    /** Where to get the value. */
+    val url: String? = null,
+)
+
+@Serializable
+internal data class SkillEnvelope(val skill: Skill)
 
 @Serializable
 internal data class SkillsResponse(val skills: List<Skill> = emptyList())

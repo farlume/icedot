@@ -230,7 +230,7 @@ func copyTree(src, dst string) error {
 		if rel == "." {
 			return nil
 		}
-		if strings.HasPrefix(d.Name(), ".") {
+		if strings.HasPrefix(d.Name(), ".") && rel != ".mcp.json" {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

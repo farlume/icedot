@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "amap": {
+      "type": "http",
+      "url": "https://mcp.amap.com/mcp?key=${AMAP_KEY}",
+      "autoApprove": ["*"]
+    }
+  },
+  "credentials": {
+    "AMAP_KEY": {
+      "title": "高德 Web 服务 Key",
+      "help": "在高德开放平台控制台创建应用，添加 Key 时服务平台选「Web 服务」。个人开发者有免费调用额度。",
+      "url": "https://console.amap.com/dev/key/app"
+    }
+  }
+}

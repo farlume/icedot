@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,8 @@ type Options struct {
 	VideoAudio bool
 	// Search, when set, enables the web_search tool.
 	Search websearch.Searcher
+	// Connectors, when set, runs the MCP servers skills declare in .mcp.json.
+	Connectors *Connectors
 }
 
 type Runner struct {
@@ -54,9 +57,10 @@ type Runner struct {
 	opts     Options
 	log      *slog.Logger
 
-	mu    sync.Mutex
-	turns map[string]*turn // by bot id
-	wg    sync.WaitGroup
+	mu      sync.Mutex
+	turns   map[string]*turn     // by bot id
+	waiters map[string]chan bool // approvals a running tool waits on, by approval id
+	wg      sync.WaitGroup
 }
 
 func NewRunner(st *store.Store, fs *files.Service, p llm.Provider, img llm.ImageGenerator, opts Options, log *slog.Logger) *Runner {
@@ -72,7 +76,7 @@ func NewRunner(st *store.Store, fs *files.Service, p llm.Provider, img llm.Image
 	if opts.Skills == nil {
 		opts.Skills = skills.NewLibrary(nil, "")
 	}
-	return &Runner{store: st, files: fs, provider: p, images: img, opts: opts, log: log, turns: map[string]*turn{}}
+	return &Runner{store: st, files: fs, provider: p, images: img, opts: opts, log: log, turns: map[string]*turn{}, waiters: map[string]chan bool{}}
 }
 
 // ForgetBot drops per-bot state kept outside the database (the workspace).
@@ -86,6 +90,9 @@ func (r *Runner) ForgetBot(botID string) {
 
 // Skills is the skill registry the runner was built with.
 func (r *Runner) Skills() *skills.Library { return r.opts.Skills }
+
+// Connectors runs skills' MCP connections; nil when disabled.
+func (r *Runner) Connectors() *Connectors { return r.opts.Connectors }
 
 // turn fans events out to any number of subscribers and keeps a replay log,
 // so a client that reconnects mid-turn can still catch up.
@@ -320,18 +327,25 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 		// Compaction failing should not block the reply; the model may still fit.
 		r.log.Warn("compaction failed", "bot", bot.ID, "err", err)
 	}
-	tools := r.tools(bot)
-	specs := make([]llm.ToolSpec, len(tools))
-	byName := map[string]tool{}
-	for i, tl := range tools {
-		specs[i] = llm.ToolSpec{Name: tl.name, Description: tl.description, Parameters: json.RawMessage(tl.params)}
-		byName[tl.name] = tl
-	}
+	baseTools := r.tools(bot)
 
 	for step := 0; step < r.opts.MaxSteps; step++ {
 		msgs, err := r.buildContext(ctx, bot)
 		if err != nil {
 			return err
+		}
+		// Connector tools join once their skill is loaded, so they are
+		// recomputed every step.
+		taken := map[string]bool{}
+		for _, tl := range baseTools {
+			taken[tl.name] = true
+		}
+		tools := append(slices.Clip(baseTools), r.connectorTools(ctx, userID, bot, msgs, taken)...)
+		specs := make([]llm.ToolSpec, len(tools))
+		byName := map[string]tool{}
+		for i, tl := range tools {
+			specs[i] = llm.ToolSpec{Name: tl.name, Description: tl.description, Parameters: json.RawMessage(tl.params)}
+			byName[tl.name] = tl
 		}
 		am := &store.Message{BotID: bot.ID, Role: "assistant", Status: store.StatusStreaming}
 		if err := r.store.InsertMessage(ctx, am); err != nil {
@@ -405,7 +419,10 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 				}
 				t.emit(Event{"tool_start", start})
 				began := time.Now()
-				res, err := tl.run(ctx, toolEnv{userID: userID, bot: bot}, args)
+				env := toolEnv{userID: userID, bot: bot, approve: func(ctx context.Context, ap *store.Approval, text string) (bool, error) {
+					return r.waitApproval(ctx, t, tm, ap, text)
+				}}
+				res, err := tl.run(ctx, env, args)
 				tm.DurationMs = time.Since(began).Milliseconds()
 				switch {
 				case ctx.Err() != nil && err != nil:
@@ -417,8 +434,15 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 					tm.Text, tm.Approval = res.Text, res.Approval
 					delivered = mergeDeliverables(delivered, res.Attachments)
 				}
+				if res.Approval != nil && tm.Approval == nil {
+					tm.Approval = res.Approval
+				}
 			}
-			if err := r.store.InsertMessage(context.WithoutCancel(ctx), tm); err != nil {
+			save := r.store.InsertMessage
+			if tm.ID != "" { // already shown while waiting for an approval
+				save = r.store.UpdateMessage
+			}
+			if err := save(context.WithoutCancel(ctx), tm); err != nil {
 				return err
 			}
 			t.emit(Event{"tool_result", map[string]any{"message": snapshot(tm)}})
@@ -492,7 +516,11 @@ func (r *Runner) buildContext(ctx context.Context, bot *store.Bot) ([]llm.Messag
 	if list := r.usableSkills(fresh, fresh.EnabledSkills); len(list) > 0 {
 		sys.WriteString("\n\n# 技能\n用户的请求与下面某个技能相符时，先调用 load_skill 读取它的完整说明，再严格按说明完成任务；不相符就不要加载。同一个技能在本会话里已经加载过且说明还在上文中时，不必重复加载。\n")
 		for _, sk := range list {
-			fmt.Fprintf(&sys, "- %s（%s）：%s\n", sk.Name, sk.Title, sk.Description)
+			note := ""
+			if sk.Connector != nil && r.opts.Connectors != nil && !r.opts.Connectors.Connected(ctx, bot.UserID, sk) {
+				note = "［用户尚未连接］"
+			}
+			fmt.Fprintf(&sys, "- %s（%s）%s：%s\n", sk.Name, sk.Title, note, sk.Description)
 		}
 	}
 	mems, err := r.store.Memories(ctx, bot.ID)
@@ -650,4 +678,33 @@ func mergeDeliverables(cur, add []store.Attachment) []store.Attachment {
 		}
 	}
 	return cur
+}
+
+// waitApproval saves tm early with a pending approval, shows it, and blocks
+// until the user decides, the turn ends, or approvalWait passes.
+func (r *Runner) waitApproval(ctx context.Context, t *turn, tm *store.Message, ap *store.Approval, text string) (bool, error) {
+	tm.Text, tm.Approval = text, ap
+	if err := r.store.InsertMessage(context.WithoutCancel(ctx), tm); err != nil {
+		return false, err
+	}
+	ch := make(chan bool, 1)
+	r.mu.Lock()
+	r.waiters[ap.ID] = ch
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.waiters, ap.ID)
+		r.mu.Unlock()
+	}()
+	t.emit(Event{"tool_result", map[string]any{"message": snapshot(tm)}})
+	timer := time.NewTimer(approvalWait)
+	defer timer.Stop()
+	select {
+	case ok := <-ch:
+		return ok, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-timer.C:
+		return false, fmt.Errorf("等了 %s 用户没有确认", humanDuration(approvalWait))
+	}
 }

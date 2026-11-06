@@ -107,6 +107,14 @@ var migrations = []string{
 	`ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;`,
 	// JSON Approval on tool messages that wait for the user (e.g. installing a skill).
 	`ALTER TABLE messages ADD COLUMN approval TEXT;`,
+	// Values a user filled in for a skill's MCP connections, encrypted by the caller.
+	`CREATE TABLE skill_credentials (
+		user_id TEXT NOT NULL,
+		skill TEXT NOT NULL,
+		data BLOB NOT NULL,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (user_id, skill)
+	);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

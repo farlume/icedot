@@ -31,6 +31,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"icedot.local/server/internal/mcp"
 )
 
 // Skill is one loaded skill.
@@ -45,10 +47,13 @@ type Skill struct {
 	// "allowed-tools", space separated). A skill whose tools this server does
 	// not offer is hidden from bots.
 	AllowedTools []string `json:"allowed_tools,omitempty"`
-	Body         string   `json:"-"`
-	Files        []string `json:"-"` // other text files, slash-separated, relative to the skill folder
-	dir          string
-	mount        string // where the skills root appears in the sandbox, e.g. /skills
+	// Connector is the skill's .mcp.json: remote MCP servers whose tools the
+	// bot gets once it loads the skill, and the credentials they need.
+	Connector *mcp.Config `json:"connector,omitempty"`
+	Body      string      `json:"-"`
+	Files     []string    `json:"-"` // other text files, slash-separated, relative to the skill folder
+	dir       string
+	mount     string // where the skills root appears in the sandbox, e.g. /skills
 }
 
 const (
@@ -142,6 +147,11 @@ func loadOne(dir string) (*Skill, error) {
 	}
 	if err := checkMeta(s); err != nil {
 		return nil, err
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, ".mcp.json")); err == nil {
+		if s.Connector, err = mcp.Parse(b); err != nil {
+			return nil, err
+		}
 	}
 	if s.Title == "" {
 		s.Title = s.Name

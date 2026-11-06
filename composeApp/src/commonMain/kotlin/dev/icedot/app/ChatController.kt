@@ -261,9 +261,12 @@ class ChatController(
         scope.launch {
             try {
                 val m = api.resolveApproval(id, approve)
-                upsert(m)
-                if (m.approval?.status == "approved") app.loadSkills(force = true)
-                if (m.approval?.status == "failed") app.toast = m.approval?.error ?: "安装失败"
+                // The turn may already have pushed the final result of an app
+                // action; don't put "正在执行" back over it.
+                val cur = messages.firstOrNull { it.id == m.id }
+                if (cur == null || cur.approval?.pending != false) upsert(m)
+                if (m.approval?.kind == "install_skill" && m.approval?.status == "approved") app.loadSkills(force = true)
+                if (m.approval?.status == "failed") app.toast = m.approval?.error ?: "操作失败"
             } catch (e: ApiException) {
                 app.report(e)
             }

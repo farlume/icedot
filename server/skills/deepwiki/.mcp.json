@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "deepwiki": {
+      "type": "http",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "autoApprove": ["ask_wiki_question", "read_wiki_contents", "read_wiki_structure"]
+    }
+  }
+}

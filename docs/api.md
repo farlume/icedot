@@ -85,14 +85,40 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 
 | 方法 | 路径 | 响应 |
 |---|---|---|
-| GET | `/api/skills` | `{skills: [{name, title, description, source, license?, compatibility?}]}`（按 name 排序）。`source`：`builtin` 内置，`user` 当前用户安装的 |
+| GET | `/api/skills` | `{skills: [{name, title, description, source, license?, compatibility?, connector?, connected?}]}`（按 name 排序）。`source`：`builtin` 内置，`user` 当前用户安装的。带连接的技能（见下文「连接应用」）有 `connector: {servers: [{name, host}], credentials: [{name, title, help?, url?}]}` 和 `connected`（当前用户是否已填好所需凭证；不需要凭证的恒为 true） |
 | DELETE | `/api/skills/{name}` | 删除当前用户安装的技能，`204`；内置技能 → `400` |
+| PUT | `/api/skills/{name}/connection` | 请求 `{values: {"AMAP_KEY": "…"}}`。服务端先用这些值连接每个 MCP 服务器并列出工具，成功才加密保存，响应 `{skill}`；缺值或连接失败 → `400 connect_failed`（message 是可直接展示的原因） |
+| DELETE | `/api/skills/{name}/connection` | 删除当前用户为该技能保存的凭证，`204` |
 
 技能采用开放的 [Agent Skills 规范](https://agentskills.io/specification)：每个技能一个目录，内含 `SKILL.md`。YAML front matter 必填 `name`（与目录同名，小写字母、数字、单个连字符，≤64 字符）和 `description`（做什么 + 什么时候用，≤1024 字符），可选 `license`、`compatibility`、`metadata`、`allowed-tools`；icedot 用 `metadata.title` 作中文显示名。正文是给模型的说明；`scripts/`、`references/`、`assets/` 放脚本、参考资料和模板，正文里用相对路径引用。可用 `uvx --from skills-ref agentskills validate <目录>` 校验。
 
 两类来源：
 - **内置**：服务端 `SKILLS_DIR`（默认 `./skills`），启动时加载，所有用户可见，沙箱里挂载在 `/skills/<目录名>`。
 - **用户安装**：bot 把工作区里的技能目录（自己用 `git clone`/`curl` 下载的，或自己写的）用 `install_skill` 提交，**用户在聊天里的确认卡片上点「安装」后才生效**，存在 `$ICEDOT_DATA_DIR/skills/<用户>/<name>/`，只对该用户的所有 bot 可见，沙箱里挂载在 `/user-skills/<name>`。不能与内置技能重名；拒绝符号链接，单文件 ≤5MB、总计 ≤20MB、≤300 个文件。
+
+### 连接应用（技能 + MCP）
+
+技能目录里可以放一个 `.mcp.json`（与 Claude Code / Codex 插件相同的格式），声明它要连接的远程 [MCP](https://modelcontextprotocol.io) 服务器。这样一个技能就成了「插件」：`SKILL.md` 写怎么用，`.mcp.json` 写连哪里。
+
+```json
+{
+  "mcpServers": {
+    "amap": {"type": "http", "url": "https://mcp.amap.com/mcp?key=${AMAP_KEY}", "headers": {}, "autoApprove": ["*"]}
+  },
+  "credentials": {
+    "AMAP_KEY": {"title": "高德 Web 服务 Key", "help": "…", "url": "https://console.amap.com/dev/key/app"}
+  }
+}
+```
+
+- 只支持远程服务器（Streamable HTTP，`type` 为 `http` 或省略）；`command` 类本地服务器会被拒绝。服务器名：小写字母、数字、`-`、`_`。
+- `url` 和 `headers` 里的 `${VAR}` 是用户要填的凭证；`credentials` 可选，给每个变量写显示名、说明和获取地址。用户在 App「技能与应用 → 连接应用」里填写，服务端用 AES-GCM 加密存进数据库（密钥：`ICEDOT_SECRET_KEY`，未设置时自动生成 `$ICEDOT_DATA_DIR/secret.key`）。凭证不进沙箱、不发给模型；错误信息里的 URL 和凭证会被抹掉。
+- 服务端代为调用 MCP，只连公网地址（与沙箱代理相同的规则，`SANDBOX_ALLOW_CIDRS` 里的网段视为公网），防止通过技能访问服务器所在内网。
+- 系统提示里，未连接的技能标注「［用户尚未连接］」。模型 `load_skill` 后，结果末尾附上连接状态和工具清单；从下一步起该技能的工具以 `<服务器名>__<工具名>` 出现在工具列表里（只在本会话加载过该技能后出现，避免工具过多）。
+- 工具标注了 `readOnlyHint: true`，或列在 `autoApprove` 里（`"*"` 表示全部）的，直接执行；其余工具每次调用都要用户确认：工具消息先以 `approval: {id, kind:"mcp_call", status:"pending", tool:{skill, skill_title, server, host, tool, title, description, arguments}}` 推送（`tool_result` 事件），这一轮**原地等待**用户在卡片上允许或拒绝（最长 10 分钟），之后同一条工具消息再次推送最终结果。回复已结束（停止、重启）后再确认 → `approval.status = failed`。
+- 暂不支持 OAuth 授权的服务器（需要公网 HTTPS 回调地址）。
+
+内置示例：`deepwiki`（GitHub 项目文档，无需账号）、`amap`（高德地图，需要用户的 Web 服务 Key）。
 
 技能只是数据：能力来自技能里的说明和脚本，服务端只提供通用的沙箱执行能力。技能目录在沙箱里只读挂载为 `/skills/<目录名>`，模型按技能说明用 `run_command` 运行其中的脚本（例如 `skills/pdf` 用 Markdown 生成 PDF，`skills/pptx` 用 JSON 生成 PPT）。新增能力只需新增技能目录，不改服务端代码。
 
@@ -142,14 +168,14 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 - `run_command` / `write_file` / `read_file`：配置了沙箱时启用。每个 bot 有一个持久工作区（容器内 `/workspace`），命令在一次性 Docker 容器里执行：网络见下、非 root、只读根文件系统、限制 CPU/内存/进程数，单条命令最长 120 秒。删除 bot 时工作区一并删除。
   网络（`SANDBOX_NETWORK`）：默认 `public`——容器在一个没有出口的内部网络上，唯一出口是代理容器 `icedot-egress`，只放行 80/443 端口的公网地址，拒绝内网、本机、链路本地（云元数据）、Docker 宿主机等非公网地址，因此 `git clone`、`curl`、`pip install`（装到工作区 `.pydeps`）可用但碰不到服务器所在网络；`none` 完全断网。
 - `deliver_file`：除 `filename + content` 交付文本外，有沙箱时可用 `path` 交付工作区文件（PDF、DOCX、XLSX、PPTX、ZIP、图片或文本；二进制文件须与扩展名的文件头一致）。
-- `install_skill`：把工作区 `path` 里的技能（多技能目录用 `skill` 指定）校验后暂存，并在工具消息上附带 `approval`（`{id, kind:"install_skill", status:"pending", skill:{name,title,description,compatibility,license,from,files,replaces}}`）。暂存的是当时的副本，之后工作区再改也不影响要安装的内容。
+- `install_skill`：把工作区 `path` 里的技能（多技能目录用 `skill` 指定）校验后暂存，并在工具消息上附带 `approval`（`{id, kind:"install_skill", status:"pending", skill:{name,title,description,compatibility,license,from,files,connects,replaces}}`；`connects` 是技能 `.mcp.json` 里服务器的主机名）。暂存的是当时的副本，之后工作区再改也不影响要安装的内容。
 - `uninstall_skill`：删除用户技能；只在用户明确要求时使用。
 
 ### 用户确认
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/approvals/{id}` | 请求 `{approve: true|false}`，响应 `{message}`（更新后的工具消息，`approval.status` 为 `approved`/`rejected`/`failed`）。已处理过 → `409 conflict`。确认安装后，若该 bot 用的是显式技能列表，会自动加入新技能。 |
+| POST | `/api/approvals/{id}` | 请求 `{approve: true|false}`，响应 `{message}`（更新后的工具消息，`approval.status` 为 `approved`/`rejected`/`failed`）。已处理过 → `409 conflict`。两种 `kind`：`install_skill`（确认安装后，若该 bot 用的是显式技能列表，会自动加入新技能）和 `mcp_call`（连接应用的写操作，见「连接应用」）。 |
 - `load_skill` / `read_skill_file`：系统提示里只列出技能的名字和描述，模型判断任务相符时用 `load_skill` 读取完整说明，用 `read_skill_file` 读取技能附带的模板等文件。客户端把 `load_skill` 显示为「使用技能 · 标题」。
 
 ### 交付产物

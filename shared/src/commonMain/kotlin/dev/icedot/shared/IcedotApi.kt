@@ -13,6 +13,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -141,6 +142,18 @@ class IcedotApi(
         }.message
 
     suspend fun deleteSkill(name: String) = callUnit { http.delete(url("/api/skills/$name")) { auth() } }
+
+    /** Saves the values a skill's connections need; the server checks them first (error code connect_failed). */
+    suspend fun connectSkill(name: String, values: Map<String, String>): Skill =
+        call(SkillEnvelope.serializer()) {
+            http.put(url("/api/skills/$name/connection")) {
+                auth()
+                val body = buildJsonObject { put("values", buildJsonObject { values.forEach { (k, v) -> put(k, v) } }) }
+                setBody(TextContent(body.toString(), ContentType.Application.Json))
+            }
+        }.skill
+
+    suspend fun disconnectSkill(name: String) = callUnit { http.delete(url("/api/skills/$name/connection")) { auth() } }
 
     suspend fun deleteBot(id: String) = callUnit { http.delete(url("/api/bots/$id")) { auth() } }
 

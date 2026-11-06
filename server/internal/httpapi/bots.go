@@ -27,8 +27,76 @@ func (s *Server) withBusy(b *store.Bot) *store.Bot {
 	return b
 }
 
+// skillView is a skill plus, for skills with connections, whether this user
+// has connected it.
+type skillView struct {
+	*skills.Skill
+	Connected *bool `json:"connected,omitempty"`
+}
+
+func (s *Server) skillView(r *http.Request, sk *skills.Skill) skillView {
+	v := skillView{Skill: sk}
+	if c := s.runner.Connectors(); sk.Connector != nil && c != nil {
+		ok := c.Connected(r.Context(), currentUser(r).ID, sk)
+		v.Connected = &ok
+	}
+	return v
+}
+
 func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"skills": s.runner.Skills().For(currentUser(r).ID).All()})
+	all := s.runner.Skills().For(currentUser(r).ID).All()
+	out := make([]skillView, len(all))
+	for i, sk := range all {
+		out[i] = s.skillView(r, sk)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"skills": out})
+}
+
+// connectSkill saves the credentials for a skill's MCP servers after
+// checking that they work: {"values": {"AMAP_KEY": "…"}} → {"skill": …}.
+func (s *Server) connectSkill(w http.ResponseWriter, r *http.Request) {
+	sk, c := s.connectorSkill(w, r)
+	if sk == nil {
+		return
+	}
+	var body struct {
+		Values map[string]string `json:"values"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if err := c.Save(r.Context(), currentUser(r).ID, sk, body.Values); err != nil {
+		writeError(w, http.StatusBadRequest, "connect_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"skill": s.skillView(r, sk)})
+}
+
+// disconnectSkill forgets the user's credentials for a skill.
+func (s *Server) disconnectSkill(w http.ResponseWriter, r *http.Request) {
+	sk, c := s.connectorSkill(w, r)
+	if sk == nil {
+		return
+	}
+	if err := c.Delete(r.Context(), currentUser(r).ID, sk.Name); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) connectorSkill(w http.ResponseWriter, r *http.Request) (*skills.Skill, *agent.Connectors) {
+	sk := s.runner.Skills().For(currentUser(r).ID).Get(r.PathValue("name"))
+	c := s.runner.Connectors()
+	switch {
+	case sk == nil:
+		writeError(w, http.StatusNotFound, "not_found", "技能不存在")
+	case sk.Connector == nil || c == nil:
+		writeError(w, http.StatusBadRequest, "invalid_request", "这个技能不需要连接")
+	default:
+		return sk, c
+	}
+	return nil, nil
 }
 
 // resolveApproval answers a bot's request that needs the user's OK
