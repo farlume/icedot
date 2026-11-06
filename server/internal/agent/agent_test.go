@@ -1,0 +1,129 @@
+package agent
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"icedot.local/server/internal/files"
+	"icedot.local/server/internal/llm"
+	"icedot.local/server/internal/store"
+)
+
+func newRunner(t *testing.T, p llm.Provider, opts Options) (*Runner, *store.Store, *store.Bot) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	u, err := st.CreateUser(context.Background(), "u1", "u1", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bots, _ := st.Bots(context.Background(), u.ID)
+	r := NewRunner(st, &files.Service{Dir: dir, Store: st}, p, nil, opts, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return r, st, bots[0]
+}
+
+// A cancelled turn can leave an assistant tool call without a result; the
+// history sent to the model must still pair every call with a result.
+func TestHistoryRepairsDanglingToolCalls(t *testing.T) {
+	r, st, bot := newRunner(t, llm.Fake{}, Options{})
+	ctx := context.Background()
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "user", Text: "hi", Status: store.StatusComplete})
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "assistant", Status: store.StatusComplete,
+		ToolCalls: []store.ToolCall{{ID: "c1", Name: "get_current_time", Arguments: "{}"}}, Reasoning: "think"})
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "assistant", Status: store.StatusStreaming})
+
+	msgs, err := r.buildContext(ctx, bot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 4 { // system, user, assistant(call), synthetic tool
+		t.Fatalf("got %d messages", len(msgs))
+	}
+	if msgs[3].Role != llm.Tool || msgs[3].ToolCallID != "c1" {
+		t.Fatalf("missing synthetic tool result: %+v", msgs[3])
+	}
+	if msgs[2].Reasoning != "think" {
+		t.Fatal("reasoning of the current turn must be echoed back")
+	}
+}
+
+func TestReasoningOnlyEchoedForCurrentTurn(t *testing.T) {
+	r, st, bot := newRunner(t, llm.Fake{}, Options{})
+	ctx := context.Background()
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "user", Text: "a", Status: store.StatusComplete})
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "assistant", Text: "b", Reasoning: "old", Status: store.StatusComplete})
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "user", Text: "c", Status: store.StatusComplete})
+	msgs, _ := r.buildContext(ctx, bot)
+	if msgs[2].Reasoning != "" {
+		t.Fatal("old reasoning should not be sent")
+	}
+}
+
+func TestMemoryAndInstructionsInSystemPrompt(t *testing.T) {
+	r, st, bot := newRunner(t, llm.Fake{}, Options{})
+	ctx := context.Background()
+	ins := "说话像海盗"
+	st.UpdateBot(ctx, bot.UserID, bot.ID, store.BotPatch{Instructions: &ins})
+	st.AddMemory(ctx, bot.ID, "用户叫小冰")
+	msgs, _ := r.buildContext(ctx, bot)
+	if !strings.Contains(msgs[0].Content, ins) || !strings.Contains(msgs[0].Content, "用户叫小冰") {
+		t.Fatalf("system prompt missing pieces:\n%s", msgs[0].Content)
+	}
+}
+
+func TestCompaction(t *testing.T) {
+	r, st, bot := newRunner(t, llm.Fake{}, Options{ContextTokens: 300})
+	ctx := context.Background()
+	for i := 0; i < 20; i++ {
+		st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "user", Text: strings.Repeat("问", 40), Status: store.StatusComplete})
+		st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "assistant", Text: strings.Repeat("答", 40), Status: store.StatusComplete})
+	}
+	if err := r.compact(ctx, bot); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ := st.Bot(ctx, bot.UserID, bot.ID)
+	if fresh.Summary == "" || fresh.SummaryUpto == "" {
+		t.Fatal("expected a summary")
+	}
+	msgs, _ := r.buildContext(ctx, bot)
+	if !strings.Contains(msgs[0].Content, "更早对话的摘要") {
+		t.Fatal("summary not injected")
+	}
+	if msgs[1].Role != llm.User {
+		t.Fatalf("kept history must start at a user message, got %s", msgs[1].Role)
+	}
+	if len(msgs) >= 41 {
+		t.Fatalf("history not shortened: %d", len(msgs))
+	}
+}
+
+func TestMergeDeliverablesReplacesSameName(t *testing.T) {
+	got := mergeDeliverables(
+		[]store.Attachment{{ID: "1", Name: "a.csv"}, {ID: "2", Name: "b.md"}},
+		[]store.Attachment{{ID: "3", Name: "a.csv"}, {ID: "4", Name: "c.png"}})
+	if len(got) != 3 || got[0].ID != "3" || got[2].ID != "4" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A reply the user stopped must reach the model as abandoned, so the next
+// turn does not silently resume it.
+func TestCancelledReplyMarkedAbandoned(t *testing.T) {
+	r, st, bot := newRunner(t, llm.Fake{}, Options{})
+	ctx := context.Background()
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "user", Text: "write a story", Status: store.StatusComplete})
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "assistant", Status: store.StatusCancelled})
+	st.InsertMessage(ctx, &store.Message{BotID: bot.ID, Role: "user", Text: "describe this", Status: store.StatusComplete})
+	msgs, _ := r.buildContext(ctx, bot)
+	if len(msgs) != 4 || msgs[2].Role != llm.Assistant || !strings.Contains(msgs[2].Content, "停止") {
+		t.Fatalf("cancelled reply not represented: %+v", msgs)
+	}
+}

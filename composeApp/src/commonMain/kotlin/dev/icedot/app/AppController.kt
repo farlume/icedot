@@ -1,0 +1,154 @@
+package dev.icedot.app
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.icedot.shared.ApiException
+import dev.icedot.shared.Bot
+import dev.icedot.shared.ErrorCode
+import dev.icedot.shared.IcedotApi
+import dev.icedot.shared.SessionStore
+import dev.icedot.shared.User
+import dev.icedot.shared.userMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+sealed interface Screen {
+    data object Home : Screen
+    data object Search : Screen
+    data class Chat(val botId: String, val focusMessageId: String? = null) : Screen
+}
+
+enum class Phase { Restoring, LoggedOut, LoggedIn }
+
+/** 全局会话与导航状态。 */
+class AppController(private val store: SessionStore, private val scope: CoroutineScope) {
+    var phase by mutableStateOf(Phase.Restoring)
+        private set
+    var api by mutableStateOf(IcedotApi(store.serverUrl, store.token))
+        private set
+    var user by mutableStateOf<User?>(null)
+        private set
+
+    val stack = mutableStateListOf<Screen>(Screen.Home)
+    val current: Screen get() = stack.last()
+
+    val bots = mutableStateListOf<Bot>()
+    var botsLoading by mutableStateOf(false)
+        private set
+    var toast by mutableStateOf<String?>(null)
+
+    val serverUrl: String get() = store.serverUrl
+
+    private var refreshJob: Job? = null
+
+    init {
+        if (store.token == null) {
+            phase = Phase.LoggedOut
+        } else {
+            scope.launch {
+                try {
+                    user = api.me()
+                    phase = Phase.LoggedIn
+                    refreshBots()
+                } catch (e: ApiException) {
+                    if (e.code == ErrorCode.UNAUTHORIZED) {
+                        signOutLocally()
+                    } else {
+                        // 离线时保留登录态，进入首页后再重试。
+                        phase = Phase.LoggedIn
+                        toast = e.userMessage()
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun authenticate(serverUrl: String, username: String, password: String, displayName: String?, register: Boolean) {
+        val fresh = IcedotApi(serverUrl)
+        val auth = if (register) fresh.register(username, password, displayName) else fresh.login(username, password)
+        fresh.token = auth.token
+        store.serverUrl = fresh.baseUrl
+        store.token = auth.token
+        api.close()
+        api = fresh
+        user = auth.user
+        stack.clear()
+        stack.add(Screen.Home)
+        bots.clear()
+        phase = Phase.LoggedIn
+        refreshBots()
+    }
+
+    fun logout() {
+        val old = api
+        scope.launch {
+            runCatching { old.logout() }
+            old.close()
+        }
+        signOutLocally()
+    }
+
+    private fun signOutLocally() {
+        store.token = null
+        api = IcedotApi(store.serverUrl)
+        user = null
+        bots.clear()
+        stack.clear()
+        stack.add(Screen.Home)
+        phase = Phase.LoggedOut
+    }
+
+    /** 统一处理接口错误：登录失效回到登录页，其余提示。 */
+    fun report(e: ApiException) {
+        if (e.code == ErrorCode.UNAUTHORIZED) signOutLocally() else toast = e.userMessage()
+    }
+
+    fun refreshBots(silent: Boolean = false) {
+        if (refreshJob?.isActive == true) return
+        refreshJob = scope.launch {
+            if (!silent) botsLoading = true
+            try {
+                val list = api.bots()
+                bots.clear()
+                bots.addAll(list)
+                if (user == null) user = runCatching { api.me() }.getOrNull()
+            } catch (e: ApiException) {
+                if (!silent || e.code == ErrorCode.UNAUTHORIZED) report(e)
+            } finally {
+                botsLoading = false
+            }
+        }
+    }
+
+    fun bot(id: String): Bot? = bots.firstOrNull { it.id == id }
+
+    fun upsertBot(bot: Bot) {
+        val i = bots.indexOfFirst { it.id == bot.id }
+        if (i >= 0) bots[i] = bot else bots.add(bot)
+    }
+
+    fun removeBot(id: String) {
+        bots.removeAll { it.id == id }
+        stack.removeAll { it is Screen.Chat && it.botId == id }
+        if (stack.isEmpty()) stack.add(Screen.Home)
+    }
+
+    fun markReadLocally(id: String) {
+        val i = bots.indexOfFirst { it.id == id }
+        if (i >= 0 && bots[i].unread) bots[i] = bots[i].copy(unread = false)
+    }
+
+    fun open(screen: Screen) {
+        stack.add(screen)
+    }
+
+    fun back(): Boolean {
+        if (stack.size <= 1) return false
+        stack.removeAt(stack.lastIndex)
+        if (current == Screen.Home) refreshBots(silent = true)
+        return true
+    }
+}

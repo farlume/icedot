@@ -1,0 +1,89 @@
+package dev.icedot.shared
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class MarkdownTest {
+    @Test
+    fun headingsParagraphsAndRules() {
+        val b = Markdown.parse("# 标题\n\n第一行\n第二行\n\n---\n## Sub ##")
+        assertEquals(4, b.size)
+        assertEquals(MdBlock.Heading(1, listOf(MdInline.Text("标题"))), b[0])
+        assertEquals("第一行\n第二行", (b[1] as MdBlock.Paragraph).content.plain())
+        assertEquals(MdBlock.Rule, b[2])
+        assertEquals(2, (b[3] as MdBlock.Heading).level)
+        assertEquals("Sub", (b[3] as MdBlock.Heading).content.plain())
+    }
+
+    @Test
+    fun nestedAndOrderedLists() {
+        val b = Markdown.parse("- a\n  - b\n- c\n\n1. one\n2. two")
+        // A blank line followed by another item keeps one list going.
+        val list = assertIs<MdBlock.ListBlock>(b.single())
+        assertEquals(listOf(0, 1, 0, 0, 0), list.items.map { it.depth })
+        assertEquals(listOf("•", "•", "•", "1.", "2."), list.items.map { it.marker })
+        assertEquals("b", list.items[1].content.plain())
+    }
+
+    @Test
+    fun fencedCodeIncludingUnterminatedWhileStreaming() {
+        val b = Markdown.parse("看：\n```kotlin\nval x = 1 // **not bold**\n```\n后面")
+        assertEquals(MdBlock.Code("kotlin", "val x = 1 // **not bold**"), b[1])
+        assertEquals("后面", (b[2] as MdBlock.Paragraph).content.plain())
+
+        val streaming = Markdown.parse("```py\nprint(1)\nprint(2")
+        assertEquals(MdBlock.Code("py", "print(1)\nprint(2"), streaming.single())
+    }
+
+    @Test
+    fun tableNormalisesRowWidth() {
+        val b = Markdown.parse("| 项目 | 价格 |\n|---|---:|\n| 火锅 | ¥90 |\n| 茶 |")
+        val t = assertIs<MdBlock.Table>(b.single())
+        assertEquals(listOf("项目", "价格"), t.header.map { it.plain() })
+        assertEquals(2, t.rows.size)
+        assertEquals(listOf("茶", ""), t.rows[1].map { it.plain() })
+    }
+
+    @Test
+    fun quote() {
+        val q = assertIs<MdBlock.Quote>(Markdown.parse("> 引用 **重点**\n> 第二行").single())
+        assertEquals("引用 重点\n第二行", q.content.plain())
+    }
+
+    @Test
+    fun inlineStyles() {
+        val r = Markdown.inline("**粗 *斜* 体** `a*b` ~~删~~ *it*")
+        val bold = assertIs<MdInline.Bold>(r[0])
+        assertIs<MdInline.Italic>(bold.children[1])
+        assertEquals(MdInline.Code("a*b"), r[2])
+        assertIs<MdInline.Strike>(r[4])
+        assertIs<MdInline.Italic>(r[6])
+    }
+
+    @Test
+    fun linksAndAutolinks() {
+        val r = Markdown.inline("见 [文档](https://example.com/a?b=1) 或 https://x.dev/p。")
+        val l1 = assertIs<MdInline.Link>(r[1])
+        assertEquals("https://example.com/a?b=1", l1.url)
+        assertEquals("文档", l1.children.plain())
+        val l2 = r.filterIsInstance<MdInline.Link>()[1]
+        assertEquals("https://x.dev/p", l2.url)
+    }
+
+    @Test
+    fun literalMarkersStayLiteral() {
+        assertEquals("a * b * c", Markdown.inline("a * b * c").plain())
+        assertEquals("snake_case_name", Markdown.inline("snake_case_name").plain())
+        assertEquals("**未闭合", Markdown.inline("**未闭合").plain())
+        assertEquals("2*3*4", Markdown.inline("2\\*3\\*4").plain())
+        assertTrue(Markdown.inline("[not a link]").single() is MdInline.Text)
+    }
+
+    @Test
+    fun plainTextStripsSyntax() {
+        val plain = Markdown.toPlainText("## Mapo **Tofu**\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- one\n- `two`")
+        assertEquals("Mapo Tofu\nA · B\n1 · 2\n• one\n• two", plain)
+    }
+}

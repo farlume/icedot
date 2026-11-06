@@ -1,0 +1,60 @@
+// Package llm abstracts a streaming chat model with tool calling.
+package llm
+
+import (
+	"context"
+	"encoding/json"
+)
+
+type Role string
+
+const (
+	System    Role = "system"
+	User      Role = "user"
+	Assistant Role = "assistant"
+	Tool      Role = "tool"
+)
+
+type ToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type Message struct {
+	Role       Role
+	Content    string
+	Images     []string // data: URLs, user messages only
+	Reasoning  string   // assistant reasoning to echo back within a tool loop
+	ToolCalls  []ToolCall
+	ToolCallID string
+}
+
+type ToolSpec struct {
+	Name        string
+	Description string
+	Parameters  json.RawMessage // JSON Schema object
+}
+
+type Request struct {
+	Messages []Message
+	Tools    []ToolSpec
+}
+
+type Response struct {
+	Text         string
+	Reasoning    string
+	ToolCalls    []ToolCall
+	FinishReason string
+}
+
+// Provider streams one model call. onText receives visible text deltas.
+// On error the returned Response holds whatever was produced so far.
+type Provider interface {
+	Chat(ctx context.Context, req Request, onText func(string)) (Response, error)
+}
+
+// ImageGenerator turns a prompt into encoded image bytes.
+type ImageGenerator interface {
+	Generate(ctx context.Context, prompt string) ([]byte, error)
+}

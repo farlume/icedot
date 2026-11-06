@@ -1,0 +1,513 @@
+// Package agent runs the per-bot agent loop: every bot owns exactly one
+// persistent conversation, and at most one turn runs per bot at a time.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"icedot.local/server/internal/files"
+	"icedot.local/server/internal/llm"
+	"icedot.local/server/internal/store"
+)
+
+var ErrBusy = errors.New("bot is busy")
+
+// Event is one SSE event of a turn (see docs/api.md).
+type Event struct {
+	Name string
+	Data any
+}
+
+type Options struct {
+	ContextTokens int
+	MaxSteps      int
+}
+
+type Runner struct {
+	store    *store.Store
+	files    *files.Service
+	provider llm.Provider
+	images   llm.ImageGenerator
+	opts     Options
+	log      *slog.Logger
+
+	mu    sync.Mutex
+	turns map[string]*turn // by bot id
+	wg    sync.WaitGroup
+}
+
+func NewRunner(st *store.Store, fs *files.Service, p llm.Provider, img llm.ImageGenerator, opts Options, log *slog.Logger) *Runner {
+	if opts.ContextTokens <= 0 {
+		opts.ContextTokens = 128000
+	}
+	if opts.MaxSteps <= 0 {
+		opts.MaxSteps = 8
+	}
+	return &Runner{store: st, files: fs, provider: p, images: img, opts: opts, log: log, turns: map[string]*turn{}}
+}
+
+// turn fans events out to any number of subscribers and keeps a replay log,
+// so a client that reconnects mid-turn can still catch up.
+type turn struct {
+	cancel context.CancelFunc
+	mu     sync.Mutex
+	events []Event
+	subs   map[chan Event]struct{}
+	done   bool
+}
+
+func (t *turn) emit(e Event) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.events = append(t.events, e)
+	for ch := range t.subs {
+		select {
+		case ch <- e:
+		default: // subscriber too slow: drop it; it can refetch messages.
+			delete(t.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+func (t *turn) finish() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.done = true
+	for ch := range t.subs {
+		close(ch)
+	}
+	t.subs = nil
+}
+
+func (t *turn) subscribe() (<-chan Event, func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ch := make(chan Event, len(t.events)+1024)
+	for _, e := range t.events {
+		ch <- e
+	}
+	if t.done {
+		close(ch)
+		return ch, func() {}
+	}
+	t.subs[ch] = struct{}{}
+	return ch, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if _, ok := t.subs[ch]; ok {
+			delete(t.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+func (r *Runner) Busy(botID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.turns[botID]
+	return ok
+}
+
+// Stop cancels the running turn of a bot, if any.
+func (r *Runner) Stop(botID string) {
+	r.mu.Lock()
+	t := r.turns[botID]
+	r.mu.Unlock()
+	if t != nil {
+		t.cancel()
+	}
+}
+
+// Wait blocks until every running turn has finished (for shutdown).
+func (r *Runner) Wait() { r.wg.Wait() }
+
+// Send stores the user's message and starts a turn in the background. The turn
+// is detached from the caller's context: a client disconnecting does not stop
+// the reply. The returned channel streams the turn's events.
+func (r *Runner) Send(ctx context.Context, userID string, bot *store.Bot, text string, attachmentIDs []string) (<-chan Event, func(), error) {
+	var atts []store.Attachment
+	for _, id := range attachmentIDs {
+		f, err := r.store.File(ctx, userID, id)
+		if err != nil {
+			return nil, nil, fmt.Errorf("attachment %s: %w", id, err)
+		}
+		atts = append(atts, f.Attachment())
+	}
+
+	tctx, cancel := context.WithCancel(context.Background())
+	t := &turn{cancel: cancel, subs: map[chan Event]struct{}{}}
+	r.mu.Lock()
+	if _, busy := r.turns[bot.ID]; busy {
+		r.mu.Unlock()
+		cancel()
+		return nil, nil, ErrBusy
+	}
+	r.turns[bot.ID] = t
+	r.mu.Unlock()
+
+	um := &store.Message{BotID: bot.ID, Role: "user", Text: text, Attachments: atts, Status: store.StatusComplete}
+	if err := r.store.InsertMessage(ctx, um); err != nil {
+		r.release(bot.ID)
+		cancel()
+		return nil, nil, err
+	}
+	t.emit(Event{"user_message", map[string]any{"message": snapshot(um)}})
+	ch, unsub := t.subscribe()
+
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer cancel()
+		defer r.release(bot.ID)
+		defer t.finish()
+		defer t.emit(Event{"done", map[string]any{}})
+		if err := r.run(tctx, t, userID, bot); err != nil {
+			code := "internal"
+			if errors.Is(err, context.Canceled) {
+				code = "cancelled"
+			}
+			r.log.Warn("turn ended with error", "bot", bot.ID, "err", err)
+			t.emit(Event{"error", map[string]any{"code": code, "message": publicError(err)}})
+		}
+	}()
+	return ch, unsub, nil
+}
+
+func (r *Runner) release(botID string) {
+	r.mu.Lock()
+	delete(r.turns, botID)
+	r.mu.Unlock()
+}
+
+// publicError hides provider response bodies (which may echo request data)
+// behind a short message.
+func publicError(err error) string {
+	var he *llm.HTTPError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "已停止"
+	case errors.As(err, &he):
+		switch {
+		case he.Status == 401 || he.Status == 403:
+			return "模型服务鉴权失败，请检查 API Key"
+		case he.Status == 402:
+			return "模型服务余额不足"
+		case he.Status == 429:
+			return "模型服务限流，请稍后再试"
+		default:
+			return fmt.Sprintf("模型服务返回错误（%d）", he.Status)
+		}
+	default:
+		return "回复失败，请重试"
+	}
+}
+
+// run executes one turn. Files produced by tools during the turn are the
+// turn's deliverables: they are attached to the last assistant message of the
+// turn, so they reach the user alongside the bot's closing reply — even when
+// the turn ends early through an error or cancellation.
+func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot) (err error) {
+	var (
+		delivered []store.Attachment
+		last      *store.Message
+	)
+	defer func() {
+		if len(delivered) == 0 {
+			return
+		}
+		if last == nil {
+			last = &store.Message{BotID: bot.ID, Role: "assistant", Status: store.StatusComplete}
+			if ierr := r.store.InsertMessage(context.WithoutCancel(ctx), last); ierr != nil {
+				err = errors.Join(err, ierr)
+				return
+			}
+		}
+		last.Attachments = append(last.Attachments, delivered...)
+		if serr := r.saveFinal(t, last); serr != nil {
+			err = errors.Join(err, serr)
+		}
+	}()
+	attach := func(am *store.Message) {
+		// Attach pending deliverables to a message that is about to be saved
+		// as the turn's final reply.
+		am.Attachments = append(am.Attachments, delivered...)
+		delivered = nil
+	}
+
+	if err := r.compact(ctx, bot); err != nil {
+		// Compaction failing should not block the reply; the model may still fit.
+		r.log.Warn("compaction failed", "bot", bot.ID, "err", err)
+	}
+	tools := r.tools()
+	specs := make([]llm.ToolSpec, len(tools))
+	byName := map[string]tool{}
+	for i, tl := range tools {
+		specs[i] = llm.ToolSpec{Name: tl.name, Description: tl.description, Parameters: json.RawMessage(tl.params)}
+		byName[tl.name] = tl
+	}
+
+	for step := 0; step < r.opts.MaxSteps; step++ {
+		msgs, err := r.buildContext(ctx, bot)
+		if err != nil {
+			return err
+		}
+		am := &store.Message{BotID: bot.ID, Role: "assistant", Status: store.StatusStreaming}
+		if err := r.store.InsertMessage(ctx, am); err != nil {
+			return err
+		}
+		last = am
+		t.emit(Event{"assistant_start", map[string]any{"message": snapshot(am)}})
+
+		var reqTools []llm.ToolSpec
+		if step < r.opts.MaxSteps-1 {
+			reqTools = specs // last step: force a plain answer
+		}
+		resp, callErr := r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: reqTools}, func(d string) {
+			t.emit(Event{"text_delta", map[string]any{"message_id": am.ID, "delta": d}})
+		})
+		am.Text, am.Reasoning = resp.Text, resp.Reasoning
+		if callErr != nil {
+			am.Status = store.StatusError
+			if errors.Is(callErr, context.Canceled) {
+				am.Status = store.StatusCancelled
+			}
+			am.ToolCalls = nil // never persist half-streamed tool calls
+			attach(am)
+			r.saveFinal(t, am)
+			return callErr
+		}
+		for _, tc := range resp.ToolCalls {
+			am.ToolCalls = append(am.ToolCalls, store.ToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
+			t.emit(Event{"tool_call", map[string]any{"message_id": am.ID, "tool_call": tc}})
+		}
+		if len(am.ToolCalls) == 0 {
+			attach(am)
+		}
+		am.Status = store.StatusComplete
+		if err := r.saveFinal(t, am); err != nil {
+			return err
+		}
+		if len(am.ToolCalls) == 0 {
+			return nil
+		}
+
+		for _, tc := range am.ToolCalls {
+			tm := &store.Message{BotID: bot.ID, Role: "tool", ToolCallID: tc.ID, ToolName: tc.Name, Status: store.StatusComplete}
+			tl, ok := byName[tc.Name]
+			if !ok {
+				tm.Text, tm.Status = "未知工具："+tc.Name, store.StatusError
+			} else {
+				args := json.RawMessage(tc.Arguments)
+				if !json.Valid(args) {
+					args = json.RawMessage("{}")
+				}
+				res, err := tl.run(ctx, toolEnv{userID: userID, bot: bot}, args)
+				switch {
+				case errors.Is(err, context.Canceled):
+					tm.Text, tm.Status = "已取消", store.StatusCancelled
+				case err != nil:
+					tm.Text, tm.Status = "工具出错："+err.Error(), store.StatusError
+				default:
+					tm.Text = res.Text
+					delivered = mergeDeliverables(delivered, res.Attachments)
+				}
+			}
+			if err := r.store.InsertMessage(context.WithoutCancel(ctx), tm); err != nil {
+				return err
+			}
+			t.emit(Event{"tool_result", map[string]any{"message": snapshot(tm)}})
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// saveFinal persists a finished assistant message even if the turn was
+// cancelled, then announces it.
+func (r *Runner) saveFinal(t *turn, m *store.Message) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := r.store.UpdateMessage(ctx, m)
+	t.emit(Event{"assistant_end", map[string]any{"message": snapshot(m)}})
+	return err
+}
+
+const basePrompt = `你是 icedot 里的一个 bot。你和用户之间只有一个长期持续的会话：没有"新对话"，之前聊过的内容都属于同一段关系。
+- 用用户使用的语言回复，简洁自然。
+- 遇到值得长期记住的信息（用户偏好、身份事实、约定、未完成事项）时调用 remember；信息过时时调用 forget。
+- 需要实时信息时用工具，不要编造。
+- 任务产出成品（文档、报告、代码、表格等）时，用 deliver_file 把成品作为文件交付；全部完成后，用一两句话说明交付了什么。`
+
+// buildContext assembles system prompt + summary + recent history.
+func (r *Runner) buildContext(ctx context.Context, bot *store.Bot) ([]llm.Message, error) {
+	fresh, err := r.store.Bot(ctx, bot.UserID, bot.ID)
+	if err != nil {
+		return nil, err
+	}
+	var sys strings.Builder
+	sys.WriteString(basePrompt)
+	fmt.Fprintf(&sys, "\n\n你的名字是「%s」。", fresh.Name)
+	if s := strings.TrimSpace(fresh.Instructions); s != "" {
+		sys.WriteString("\n\n# 用户给你的设定\n" + s)
+	}
+	mems, err := r.store.Memories(ctx, bot.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(mems) > 0 {
+		sys.WriteString("\n\n# 长期记忆\n")
+		for _, m := range mems {
+			fmt.Fprintf(&sys, "- [%s] %s\n", m.ID, m.Content)
+		}
+	}
+	if fresh.Summary != "" {
+		sys.WriteString("\n\n# 更早对话的摘要\n" + fresh.Summary)
+	}
+	out := []llm.Message{{Role: llm.System, Content: sys.String()}}
+
+	hist, err := r.store.MessagesAfter(ctx, bot.ID, fresh.SummaryUpto)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, r.historyMessages(bot.UserID, hist)...), nil
+}
+
+// historyMessages converts stored messages into a well-formed model history:
+// every assistant tool call is followed by exactly one tool result, images are
+// only inlined for the most recent user messages, and reasoning is only echoed
+// for the current turn (after the last user message).
+func (r *Runner) historyMessages(userID string, hist []*store.Message) []llm.Message {
+	lastUser := -1
+	userSeen := 0
+	imageFrom := len(hist)
+	for i := len(hist) - 1; i >= 0; i-- {
+		if hist[i].Role == "user" {
+			if lastUser < 0 {
+				lastUser = i
+			}
+			userSeen++
+			if userSeen <= 3 {
+				imageFrom = i
+			}
+		}
+	}
+	results := map[string]bool{}
+	for _, m := range hist {
+		if m.Role == "tool" {
+			results[m.ToolCallID] = true
+		}
+	}
+	var out []llm.Message
+	for i, m := range hist {
+		switch m.Role {
+		case "user":
+			lm := llm.Message{Role: llm.User}
+			lm.Images, lm.Content = r.userImages(userID, m, i >= imageFrom)
+			out = append(out, lm)
+		case "assistant":
+			if m.Status == store.StatusStreaming {
+				continue // the message being generated right now
+			}
+			lm := llm.Message{Role: llm.Assistant, Content: m.Text}
+			if len(m.Attachments) > 0 {
+				names := make([]string, len(m.Attachments))
+				for j, a := range m.Attachments {
+					names[j] = a.Name
+				}
+				lm.Content += "\n（这条回复已向用户交付文件：" + strings.Join(names, "、") + "）"
+			}
+			// Tell the model how an unfinished reply ended, so it neither
+			// resumes a request the user abandoned nor pretends it finished.
+			switch m.Status {
+			case store.StatusCancelled:
+				lm.Content = strings.TrimSpace(lm.Content + "\n（用户中途停止了这次回复，视为放弃该请求，除非用户再次提出）")
+			case store.StatusError:
+				lm.Content = strings.TrimSpace(lm.Content + "\n（这次回复因服务错误中断）")
+			}
+			if i > lastUser {
+				lm.Reasoning = m.Reasoning
+			}
+			var pending []string
+			for _, tc := range m.ToolCalls {
+				lm.ToolCalls = append(lm.ToolCalls, llm.ToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
+				if !results[tc.ID] {
+					pending = append(pending, tc.ID)
+				}
+			}
+			if lm.Content == "" && len(lm.ToolCalls) == 0 {
+				continue
+			}
+			out = append(out, lm)
+			for _, id := range pending {
+				out = append(out, llm.Message{Role: llm.Tool, ToolCallID: id, Content: "（工具调用被中断，没有结果）"})
+			}
+		case "tool":
+			txt := m.Text
+			if len(m.Attachments) > 0 {
+				txt += fmt.Sprintf("\n（附带 %d 张图片，已展示给用户）", len(m.Attachments))
+			}
+			out = append(out, llm.Message{Role: llm.Tool, ToolCallID: m.ToolCallID, Content: txt})
+		}
+	}
+	return out
+}
+
+func (r *Runner) userImages(userID string, m *store.Message, inline bool) ([]string, string) {
+	text := m.Text
+	var urls []string
+	for _, a := range m.Attachments {
+		if !inline {
+			text += "\n[图片]"
+			continue
+		}
+		f, err := r.store.File(context.Background(), userID, a.ID)
+		if err != nil {
+			text += "\n[图片不可用]"
+			continue
+		}
+		u, err := r.files.DataURL(f)
+		if err != nil {
+			text += "\n[图片不可用]"
+			continue
+		}
+		urls = append(urls, u)
+	}
+	return urls, text
+}
+
+// snapshot copies a message for an event, since the loop keeps mutating the
+// original while subscribers serialise events concurrently.
+func snapshot(m *store.Message) store.Message {
+	c := *m
+	c.Attachments = append([]store.Attachment{}, m.Attachments...)
+	c.ToolCalls = append([]store.ToolCall{}, m.ToolCalls...)
+	return c
+}
+
+// mergeDeliverables appends new files, replacing an earlier deliverable of the
+// same name from this turn (a model re-delivering a revised file).
+func mergeDeliverables(cur, add []store.Attachment) []store.Attachment {
+	for _, a := range add {
+		replaced := false
+		for i := range cur {
+			if a.Name != "" && cur[i].Name == a.Name {
+				cur[i], replaced = a, true
+				break
+			}
+		}
+		if !replaced {
+			cur = append(cur, a)
+		}
+	}
+	return cur
+}

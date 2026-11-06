@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+server/.env
+server/data/
+server/bin/
+iosApp/*.xcodeproj
+xcuserdata/
+.kotlin/
+*.db
+*.db-wal
+*.db-shm

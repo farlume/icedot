@@ -1,0 +1,27 @@
+plugins {
+    id("com.android.application")
+    kotlin("multiplatform")
+    kotlin("plugin.compose")
+}
+
+kotlin {
+    androidTarget()
+    jvmToolchain(17)
+    sourceSets.androidMain.dependencies {
+        implementation(project(":composeApp"))
+        implementation(project(":shared"))
+        implementation("androidx.activity:activity-compose:1.11.0")
+    }
+}
+
+android {
+    namespace = "dev.icedot.android"
+    compileSdk = 36
+    defaultConfig {
+        applicationId = "dev.icedot.app"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+}

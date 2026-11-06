@@ -1,0 +1,176 @@
+package dev.icedot.shared
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class User(
+    val id: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+) {
+    val label: String get() = displayName.ifBlank { username }
+}
+
+@Serializable
+data class Bot(
+    val id: String,
+    val name: String,
+    val shape: String = "round",
+    val color: String = "#111111",
+    val instructions: String = "",
+    @SerialName("is_default") val isDefault: Boolean = false,
+    val unread: Boolean = false,
+    val busy: Boolean = false,
+    @SerialName("last_message_preview") val lastMessagePreview: String? = null,
+    @SerialName("last_message_at") val lastMessageAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class Attachment(
+    val id: String,
+    val mime: String = "",
+    val url: String,
+    val name: String = "",
+    val size: Long = 0,
+    val width: Int? = null,
+    val height: Int? = null,
+) {
+    val isImage: Boolean get() = mime.startsWith("image/")
+
+    /** 文件名，缺省时按 mime 推一个。 */
+    val displayName: String get() = name.ifBlank { "file" + (extensionForMime(mime)?.let { ".$it" } ?: "") }
+
+    val extension: String get() = displayName.substringAfterLast('.', "").lowercase()
+
+    /** 适合应用内等宽预览的文本类文件。 */
+    val isTextLike: Boolean
+        get() = mime.startsWith("text/") ||
+            mime in setOf("application/json", "application/xml", "application/x-yaml", "application/yaml", "application/javascript") ||
+            extension in TextExtensions
+}
+
+private val TextExtensions = setOf(
+    "md", "markdown", "txt", "json", "csv", "tsv", "yaml", "yml", "xml", "toml", "ini", "log", "html", "css",
+    "js", "ts", "kt", "kts", "java", "go", "py", "rb", "rs", "swift", "c", "h", "cpp", "sh", "sql",
+)
+
+private fun extensionForMime(mime: String): String? = when (mime) {
+    "text/markdown" -> "md"
+    "text/plain" -> "txt"
+    "text/csv" -> "csv"
+    "text/html" -> "html"
+    "application/json" -> "json"
+    "application/pdf" -> "pdf"
+    "application/zip" -> "zip"
+    "image/png" -> "png"
+    "image/jpeg" -> "jpg"
+    "image/webp" -> "webp"
+    "image/gif" -> "gif"
+    else -> null
+}
+
+/** 可读文件大小，如 "12.3 KB"。 */
+fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val units = listOf("KB", "MB", "GB")
+    var value = bytes / 1024.0
+    var i = 0
+    while (value >= 1024 && i < units.lastIndex) { value /= 1024; i++ }
+    val rounded = (value * 10).toLong()
+    return "${rounded / 10}.${rounded % 10} ${units[i]}"
+}
+
+@Serializable
+data class ToolCall(
+    val id: String,
+    val name: String,
+    val arguments: String = "",
+)
+
+object Role {
+    const val USER = "user"
+    const val ASSISTANT = "assistant"
+    const val TOOL = "tool"
+}
+
+object MessageStatus {
+    const val COMPLETE = "complete"
+    const val STREAMING = "streaming"
+    const val ERROR = "error"
+    const val CANCELLED = "cancelled"
+}
+
+@Serializable
+data class Message(
+    val id: String,
+    @SerialName("bot_id") val botId: String = "",
+    val role: String,
+    val text: String = "",
+    val attachments: List<Attachment> = emptyList(),
+    @SerialName("tool_calls") val toolCalls: List<ToolCall> = emptyList(),
+    @SerialName("tool_call_id") val toolCallId: String? = null,
+    @SerialName("tool_name") val toolName: String? = null,
+    val status: String = MessageStatus.COMPLETE,
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class AuthResponse(val token: String, val user: User)
+
+@Serializable
+data class BotsResponse(val bots: List<Bot> = emptyList())
+
+@Serializable
+data class MessagesPage(
+    val messages: List<Message> = emptyList(),
+    @SerialName("has_more") val hasMore: Boolean = false,
+)
+
+@Serializable
+data class MessagesResponse(val messages: List<Message> = emptyList())
+
+@Serializable
+data class SearchResponse(
+    val bots: List<Bot> = emptyList(),
+    val messages: List<Message> = emptyList(),
+)
+
+@Serializable
+internal data class RegisterRequest(
+    val username: String,
+    val password: String,
+    @SerialName("display_name") val displayName: String? = null,
+)
+
+@Serializable
+internal data class LoginRequest(val username: String, val password: String)
+
+@Serializable
+data class BotDraft(
+    val name: String,
+    val shape: String,
+    val color: String,
+    val instructions: String = "",
+)
+
+@Serializable
+internal data class SendMessageRequest(
+    val text: String,
+    @SerialName("attachment_ids") val attachmentIds: List<String> = emptyList(),
+)
+
+/** 与服务端约定的固定形状与调色板（docs/api.md）。 */
+object BotLook {
+    val shapes = listOf(
+        "round", "cloud", "square", "spark", "flower", "bean", "puff",
+        "drop", "pill", "tri", "gem", "star", "hex",
+    )
+    val colors = listOf(
+        "#111111", "#8B5E3C", "#F0384B", "#FF6A13", "#FF9F0A", "#16C784",
+        "#13B8A6", "#1E88FF", "#8E5CF7", "#F03FA6", "#7A7A7A", "#5B6CFF",
+    )
+}

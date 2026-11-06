@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"icedot.local/server/internal/agent"
+	"icedot.local/server/internal/config"
+	"icedot.local/server/internal/files"
+	"icedot.local/server/internal/httpapi"
+	"icedot.local/server/internal/llm"
+	"icedot.local/server/internal/store"
+)
+
+func main() {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := run(log); err != nil {
+		log.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger) error {
+	cfg := config.FromEnv()
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		return err
+	}
+	st, err := store.Open(filepath.Join(cfg.DataDir, "icedot.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	// Turns do not survive a restart; don't leave messages stuck "streaming".
+	if err := st.FailStreaming(context.Background()); err != nil {
+		return err
+	}
+
+	var provider llm.Provider
+	if cfg.LLMAPIKey == "" {
+		log.Warn("LLM_API_KEY not set: using the offline fake model")
+		provider = llm.Fake{Delay: 15 * time.Millisecond}
+	} else {
+		log.Info("model", "base_url", cfg.LLMBaseURL, "model", cfg.LLMModel)
+		provider = llm.NewOpenAI(cfg.LLMBaseURL, cfg.LLMAPIKey, cfg.LLMModel)
+	}
+	var images llm.ImageGenerator
+	if cfg.ImageModel != "" && cfg.ImageAPIKey != "" {
+		log.Info("image model", "base_url", cfg.ImageBaseURL, "model", cfg.ImageModel)
+		images = llm.NewOpenAIImages(cfg.ImageBaseURL, cfg.ImageAPIKey, cfg.ImageModel, cfg.ImageSize)
+	}
+
+	fs := &files.Service{Dir: filepath.Join(cfg.DataDir, "files"), Store: st}
+	runner := agent.NewRunner(st, fs, provider, images, agent.Options{ContextTokens: cfg.ContextTokens, MaxSteps: cfg.MaxSteps}, log)
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           httpapi.New(st, fs, runner, log).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("listening", "addr", cfg.Addr)
+		errc <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(sctx)
+	runner.Wait()
+	return nil
+}

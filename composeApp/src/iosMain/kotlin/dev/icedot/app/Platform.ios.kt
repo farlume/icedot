@@ -1,0 +1,96 @@
+package dev.icedot.app
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
+import platform.Foundation.NSData
+import platform.Foundation.create
+import platform.Foundation.writeToFile
+import platform.UIKit.popoverPresentationController
+import platform.PhotosUI.PHPickerConfiguration
+import platform.PhotosUI.PHPickerFilter
+import platform.PhotosUI.PHPickerResult
+import platform.PhotosUI.PHPickerViewController
+import platform.PhotosUI.PHPickerViewControllerDelegateProtocol
+import platform.UIKit.UIApplication
+import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
+import platform.UIKit.UIViewController
+import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
+import platform.posix.memcpy
+
+@Composable
+actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = Unit
+
+@OptIn(ExperimentalForeignApi::class)
+private fun NSData.toByteArray(): ByteArray {
+    val size = length.toInt()
+    val out = ByteArray(size)
+    if (size > 0) out.usePinned { memcpy(it.addressOf(0), bytes, length) }
+    return out
+}
+
+private fun topViewController(): UIViewController? {
+    var vc = UIApplication.sharedApplication.keyWindow?.rootViewController
+    while (vc?.presentedViewController != null) vc = vc.presentedViewController
+    return vc
+}
+
+private class PickerDelegate(private val onPicked: (PickedImage) -> Unit) : NSObject(), PHPickerViewControllerDelegateProtocol {
+    override fun picker(picker: PHPickerViewController, didFinishPicking: List<*>) {
+        picker.dismissViewControllerAnimated(true, null)
+        val result = didFinishPicking.firstOrNull() as? PHPickerResult ?: return
+        result.itemProvider.loadDataRepresentationForTypeIdentifier("public.image") { data, _ ->
+            val image = data?.let { UIImage.imageWithData(it) } ?: return@loadDataRepresentationForTypeIdentifier
+            // 统一转 JPEG（HEIC 等服务端不支持）
+            val jpeg = UIImageJPEGRepresentation(image, 0.9) ?: return@loadDataRepresentationForTypeIdentifier
+            val bytes = jpeg.toByteArray()
+            dispatch_async(dispatch_get_main_queue()) { onPicked(PickedImage(bytes, "image.jpg", "image/jpeg")) }
+        }
+    }
+}
+
+@Composable
+actual fun rememberImagePicker(onPicked: (PickedImage) -> Unit): () -> Unit {
+    val callback = rememberUpdatedState(onPicked)
+    // 代理在 PHPicker 中是弱引用，必须由 Compose 持有。
+    val delegate = remember { PickerDelegate { callback.value(it) } }
+    return remember {
+        {
+            val config = PHPickerConfiguration().apply {
+                filter = PHPickerFilter.imagesFilter
+                selectionLimit = 1
+            }
+            val picker = PHPickerViewController(configuration = config)
+            picker.delegate = delegate
+            topViewController()?.presentViewController(picker, animated = true, completion = null)
+        }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+private fun ByteArray.toNSData(): NSData = if (isEmpty()) NSData() else usePinned {
+    NSData.create(bytes = it.addressOf(0), length = size.toULong())
+}
+
+@Composable
+actual fun rememberFileActions(): FileActions = remember {
+    object : FileActions {
+        override fun open(name: String, mime: String, bytes: ByteArray) {
+            val safe = name.replace(Regex("[/\\\\:]"), "_").ifBlank { "file" }
+            val path = platform.Foundation.NSTemporaryDirectory() + safe
+            bytes.toNSData().writeToFile(path, atomically = true)
+            val url = platform.Foundation.NSURL.fileURLWithPath(path)
+            val vc = topViewController() ?: return
+            val share = platform.UIKit.UIActivityViewController(activityItems = listOf(url), applicationActivities = null)
+            // iPad 需要锚点
+            share.popoverPresentationController?.sourceView = vc.view
+            vc.presentViewController(share, animated = true, completion = null)
+        }
+    }
+}

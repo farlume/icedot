@@ -1,0 +1,23 @@
+package dev.icedot.app
+
+import androidx.compose.runtime.Composable
+
+class PickedImage(val bytes: ByteArray, val name: String, val mime: String)
+
+/** 系统返回键（Android）；其它平台为空实现。 */
+@Composable
+expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
+
+/** 返回一个打开系统图片选择器的函数；选中后回调（主线程）。 */
+@Composable
+expect fun rememberImagePicker(onPicked: (PickedImage) -> Unit): () -> Unit
+
+internal val SupportedImageMimes = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
+
+/** 把下载好的文件交给系统打开/分享/保存。 */
+interface FileActions {
+    fun open(name: String, mime: String, bytes: ByteArray)
+}
+
+@Composable
+expect fun rememberFileActions(): FileActions

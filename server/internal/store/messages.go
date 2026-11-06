@@ -1,0 +1,215 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"icedot.local/server/internal/ids"
+)
+
+type Attachment struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Mime   string `json:"mime"`
+	Size   int64  `json:"size"`
+	URL    string `json:"url"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+type ToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+const (
+	StatusComplete  = "complete"
+	StatusStreaming = "streaming"
+	StatusError     = "error"
+	StatusCancelled = "cancelled"
+)
+
+type Message struct {
+	ID          string       `json:"id"`
+	BotID       string       `json:"bot_id"`
+	Role        string       `json:"role"`
+	Text        string       `json:"text"`
+	Attachments []Attachment `json:"attachments"`
+	ToolCalls   []ToolCall   `json:"tool_calls"`
+	ToolCallID  string       `json:"tool_call_id,omitempty"`
+	ToolName    string       `json:"tool_name,omitempty"`
+	Status      string       `json:"status"`
+	CreatedAt   time.Time    `json:"created_at"`
+
+	Reasoning string `json:"-"`
+}
+
+const msgCols = `id,bot_id,role,text,reasoning,attachments,tool_calls,tool_call_id,tool_name,status,created_at`
+
+func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
+	var m Message
+	var att, calls, ts string
+	if err := sc.Scan(&m.ID, &m.BotID, &m.Role, &m.Text, &m.Reasoning, &att, &calls, &m.ToolCallID, &m.ToolName, &m.Status, &ts); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(att), &m.Attachments)
+	_ = json.Unmarshal([]byte(calls), &m.ToolCalls)
+	if m.Attachments == nil {
+		m.Attachments = []Attachment{}
+	}
+	if m.ToolCalls == nil {
+		m.ToolCalls = []ToolCall{}
+	}
+	m.CreatedAt = parseTime(ts)
+	return &m, nil
+}
+
+func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]*Message, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Message{}
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// InsertMessage assigns ID and CreatedAt and stores m.
+func (s *Store) InsertMessage(ctx context.Context, m *Message) error {
+	m.ID = ids.New("m")
+	ts := now()
+	m.CreatedAt = parseTime(ts)
+	if m.Attachments == nil {
+		m.Attachments = []Attachment{}
+	}
+	if m.ToolCalls == nil {
+		m.ToolCalls = []ToolCall{}
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO messages(`+msgCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		m.ID, m.BotID, m.Role, m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.ToolCallID, m.ToolName, m.Status, ts)
+	if err != nil {
+		return err
+	}
+	return s.touchBot(ctx, m)
+}
+
+// UpdateMessage rewrites the mutable fields of an existing message.
+func (s *Store) UpdateMessage(ctx context.Context, m *Message) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE messages SET text=?, reasoning=?, attachments=?, tool_calls=?, status=? WHERE id=?`,
+		m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.Status, m.ID)
+	if err != nil {
+		return err
+	}
+	return s.touchBot(ctx, m)
+}
+
+// touchBot refreshes the bot's preview and unread marker after a write.
+func (s *Store) touchBot(ctx context.Context, m *Message) error {
+	preview := previewOf(m)
+	if preview == "" || m.Status == StatusStreaming {
+		return nil
+	}
+	ts := m.CreatedAt.UTC().Format(time.RFC3339Nano)
+	if m.Role == "assistant" {
+		_, err := s.db.ExecContext(ctx, `UPDATE bots SET last_message_preview=?, last_message_at=?,
+			last_assistant_id=MAX(last_assistant_id, ?) WHERE id=?`, preview, ts, m.ID, m.BotID)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE bots SET last_message_preview=?, last_message_at=? WHERE id=?`, preview, ts, m.BotID)
+	return err
+}
+
+func previewOf(m *Message) string {
+	if m.Role == "tool" {
+		return ""
+	}
+	t := strings.Join(strings.Fields(m.Text), " ")
+	if t == "" && len(m.Attachments) > 0 {
+		a := m.Attachments[len(m.Attachments)-1]
+		if strings.HasPrefix(a.Mime, "image/") {
+			return "[图片]"
+		}
+		return "[文件] " + a.Name
+	}
+	r := []rune(t)
+	if len(r) > 80 {
+		return string(r[:80]) + "…"
+	}
+	return t
+}
+
+// Messages returns up to limit messages before `before` (exclusive), oldest
+// first, and whether older ones exist.
+func (s *Store) Messages(ctx context.Context, botID, before string, limit int) ([]*Message, bool, error) {
+	q := `SELECT ` + msgCols + ` FROM messages WHERE bot_id=?`
+	args := []any{botID}
+	if before != "" {
+		q += ` AND id < ?`
+		args = append(args, before)
+	}
+	q += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, limit+1)
+	ms, err := s.queryMessages(ctx, q, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(ms) > limit
+	if more {
+		ms = ms[:limit]
+	}
+	for i, j := 0, len(ms)-1; i < j; i, j = i+1, j-1 {
+		ms[i], ms[j] = ms[j], ms[i]
+	}
+	return ms, more, nil
+}
+
+// MessagesAfter returns every message with id > after, oldest first.
+func (s *Store) MessagesAfter(ctx context.Context, botID, after string) ([]*Message, error) {
+	return s.queryMessages(ctx, `SELECT `+msgCols+` FROM messages WHERE bot_id=? AND id > ? ORDER BY id`, botID, after)
+}
+
+func likePattern(q string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(q) + "%"
+}
+
+// SearchMessages finds user/assistant messages containing q. botID may be
+// empty to search all of the user's bots.
+func (s *Store) SearchMessages(ctx context.Context, userID, botID, q string) ([]*Message, error) {
+	query := `SELECT m.id,m.bot_id,m.role,m.text,m.reasoning,m.attachments,m.tool_calls,m.tool_call_id,m.tool_name,m.status,m.created_at
+		FROM messages m JOIN bots b ON b.id=m.bot_id
+		WHERE b.user_id=? AND m.role IN ('user','assistant') AND m.text LIKE ? ESCAPE '\'`
+	args := []any{userID, likePattern(q)}
+	if botID != "" {
+		query += ` AND m.bot_id=?`
+		args = append(args, botID)
+	}
+	query += ` ORDER BY m.id DESC LIMIT 50`
+	return s.queryMessages(ctx, query, args...)
+}
+
+// FailStreaming marks messages left mid-stream by a previous process as errors.
+func (s *Store) FailStreaming(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE messages SET status=? WHERE status=?`, StatusError, StatusStreaming)
+	return err
+}

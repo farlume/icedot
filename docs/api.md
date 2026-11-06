@@ -1,0 +1,127 @@
+# icedot API 契约
+
+服务端：`server/`（Go），默认监听 `:8080`。所有接口前缀 `/api`，JSON 使用 snake_case。
+除注册/登录外都需要 `Authorization: Bearer <token>`。文件下载额外接受 `?access_token=<token>`（方便图片加载器）。
+
+## 错误
+
+非 2xx 响应体：`{"error": {"code": "<stable_code>", "message": "<人类可读>"}}`
+
+稳定错误码：`invalid_request`、`unauthorized`、`invalid_credentials`、`username_taken`、`not_found`、`default_bot`（默认 bot 不能删除）、`bot_busy`（该 bot 正在回复）、`too_large`、`unsupported_media`、`too_many_attempts`（登录失败过多，429）、`internal`。客户端按 code 分支，不按 message。
+
+## 模型
+
+```jsonc
+// User
+{ "id": "u_xxx", "username": "alice", "display_name": "Alice", "created_at": "2026-11-06T10:00:00Z" }
+
+// Bot
+{
+  "id": "b_xxx",
+  "name": "Ice",
+  "shape": "round",          // 见下方形状列表
+  "color": "#111111",        // #RRGGBB
+  "instructions": "",        // 系统设定，可为空
+  "is_default": true,
+  "unread": false,           // 有用户尚未看过的 assistant 消息
+  "busy": false,             // 正在生成回复
+  "last_message_preview": "…", // 可为 null
+  "last_message_at": "…",      // 可为 null
+  "created_at": "…",
+  "updated_at": "…"
+}
+
+// Attachment —— 用户上传的图片，或 bot 交付的产物（任意类型）
+{ "id": "f_xxx", "name": "成都三天预算表.csv", "mime": "text/csv", "size": 1326,
+  "url": "/api/files/f_xxx", "width": 1024, "height": 1024 }  // width/height 仅图片
+
+// Message
+{
+  "id": "m_xxx",                 // 同一 bot 内按 id 字典序 == 时间序
+  "bot_id": "b_xxx",
+  "role": "user" | "assistant" | "tool",
+  "text": "…",
+  "attachments": [Attachment],
+  "tool_calls": [{ "id": "call_1", "name": "get_current_time", "arguments": "{}" }],  // 仅 assistant
+  "tool_call_id": "call_1",      // 仅 tool
+  "tool_name": "get_current_time", // 仅 tool
+  "status": "complete" | "streaming" | "error" | "cancelled",
+  "created_at": "…"
+}
+```
+
+形状（`shape`）固定 13 种：`round` `cloud` `square` `spark` `flower` `bean` `puff` `drop` `pill` `tri` `gem` `star` `hex`。
+颜色固定调色板（12 种）：`#111111` `#8B5E3C` `#F0384B` `#FF6A13` `#FF9F0A` `#16C784` `#13B8A6` `#1E88FF` `#8E5CF7` `#F03FA6` `#7A7A7A` `#5B6CFF`。
+服务端只校验 shape 在列表中、color 为 `#RRGGBB`。
+
+## 认证
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| POST | `/api/auth/register` | `{username, password, display_name?}` | `201 {token, user}` |
+| POST | `/api/auth/login` | `{username, password}` | `200 {token, user}` |
+| POST | `/api/auth/logout` | – | `204` |
+| GET | `/api/me` | – | `200 User` |
+
+username：3–32 位 `[a-zA-Z0-9_.-]`；password ≥ 6 位。注册时自动创建默认 bot（名为 `Ice`，shape `round`，color `#111111`）。
+
+## Bot
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| GET | `/api/bots` | – | `{bots: [Bot]}`（默认 bot 在前，其余按最近活跃倒序） |
+| POST | `/api/bots` | `{name, shape, color, instructions?}` | `201 Bot` |
+| GET | `/api/bots/{id}` | – | `Bot` |
+| PATCH | `/api/bots/{id}` | `{name?, shape?, color?, instructions?}` | `Bot` |
+| DELETE | `/api/bots/{id}` | – | `204`；默认 bot → `409 default_bot` |
+
+name：1–40 字符。
+
+## 会话（每个 bot 只有一个持续会话）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/bots/{id}/messages?before={message_id}&limit=50` | 返回 `{messages: [Message] (升序), has_more}`。不带 `before` 时返回最新一页，并把该 bot 标为已读。只返回 user/assistant/tool 消息。 |
+| POST | `/api/bots/{id}/messages` | 请求 `{text, attachment_ids: []}`，响应为 SSE 流（见下）。同一 bot 已在回复中 → `409 bot_busy`。 |
+| POST | `/api/bots/{id}/stop` | 取消正在进行的回复，`204`。 |
+| POST | `/api/bots/{id}/read` | 标为已读，`204`。 |
+| GET | `/api/bots/{id}/search?q=` | 在该 bot 的会话中查找，`{messages: [Message]}`（倒序，最多 50 条）。 |
+| GET | `/api/search?q=` | 全局搜索：`{bots: [Bot], messages: [Message]}`。 |
+
+### SSE（`Content-Type: text/event-stream`）
+
+每个事件：`event: <name>\ndata: <json>\n\n`。一轮回复可能包含多条 assistant 消息（工具调用之间）。
+
+| event | data |
+|---|---|
+| `user_message` | `{message: Message}` 已保存的用户消息 |
+| `assistant_start` | `{message: Message}` status=streaming，text 为空 |
+| `text_delta` | `{message_id, delta}` |
+| `tool_call` | `{message_id, tool_call: {id, name, arguments}}` |
+| `assistant_end` | `{message: Message}` 最终内容（含 attachments、tool_calls、status）。同一条消息可能再次收到 `assistant_end`（例如补挂交付物），按 id 覆盖。 |
+| `tool_result` | `{message: Message}` role=tool |
+| `error` | `{code, message}`。`code=cancelled` 表示用户主动停止，客户端不提示错误；其余 code 的 message 可直接展示。 |
+| `done` | `{}` 本轮结束（总是最后一个事件）。聊天页仍打开时，客户端收到后调用 `/read`。 |
+
+客户端断线不会中断服务端的回复；重新拉取 messages 即可看到结果。服务端每 15 秒发送 `: ping` 注释行保活。
+
+## 文件
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/uploads` | multipart，字段 `file`，仅图片（png/jpeg/webp/gif），≤ 10MB → `201 Attachment` |
+| GET | `/api/files/{id}` | 返回文件内容；只有所有者能访问。图片 `Content-Disposition: inline`，其余 `attachment; filename*=UTF-8''…`（HTML/SVG 也按附件下载） |
+
+## 内置工具（服务端 agent 循环）
+
+- `get_current_time`：当前时间与时区。
+- `remember` / `forget`：写入/删除 bot 的长期记忆（每次请求注入系统提示）。
+- `fetch_url`：抓取网页正文（截断）。
+- `deliver_file`：把成品（文档、代码、表格等文本文件）作为文件交付。
+- `generate_image`：配置了 `IMAGE_MODEL` 时启用。
+
+### 交付产物
+
+一轮中工具产出的文件（`deliver_file`、`generate_image`）是这一轮的交付物，统一挂在**该轮最后一条 assistant 消息**的 `attachments` 上，跟 bot 的总结回复一起出现；tool 消息不带附件。轮次因出错或停止提前结束时，已产出的文件同样挂到该轮最后一条 assistant 消息上。
+
+客户端渲染：`image/*` 用叠放卡片 +「N 张图片」；其余渲染为文件卡片（类型图标、文件名、大小），点击预览（文本类）或下载、用系统方式打开或分享。

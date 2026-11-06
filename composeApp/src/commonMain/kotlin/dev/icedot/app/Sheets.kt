@@ -1,0 +1,206 @@
+package dev.icedot.app
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.icedot.shared.ApiException
+import dev.icedot.shared.Bot
+import dev.icedot.shared.BotDraft
+import dev.icedot.shared.BotLook
+import dev.icedot.shared.userMessage
+import kotlinx.coroutines.launch
+
+/** 创建（editing == null）或编辑 Bot 的底部弹层。 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun BotEditorSheet(app: AppController, editing: Bot?, onDismiss: () -> Unit, onSaved: (Bot) -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(editing?.name ?: "") }
+    var shape by remember { mutableStateOf(editing?.shape ?: BotLook.shapes.random()) }
+    var color by remember { mutableStateOf(editing?.color ?: "#13B8A6") }
+    var instructions by remember { mutableStateOf(editing?.instructions ?: "") }
+    var showInstructions by remember { mutableStateOf(!editing?.instructions.isNullOrBlank()) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val valid = name.trim().isNotEmpty() && name.trim().length <= 40
+
+    fun save() {
+        if (!valid || saving) return
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                val draft = BotDraft(name.trim(), shape, color, instructions.trim())
+                val bot = if (editing == null) app.api.createBot(draft) else app.api.updateBot(editing.id, draft)
+                app.upsertBot(bot)
+                sheetState.hide()
+                onSaved(bot)
+            } catch (e: ApiException) {
+                error = e.userMessage()
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Palette.Sheet,
+        dragHandle = null,
+    ) {
+        // The action button is pinned below the scrolling form so it stays above
+        // the keyboard while the name or instructions are being typed.
+        Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                CircleButton(Icons.Outlined.Close, "关闭", size = 48.dp) {
+                    scope.launch { sheetState.hide(); onDismiss() }
+                }
+                Spacer(Modifier.width(16.dp))
+                Text(if (editing == null) "创建新 Bot" else "Bot 资料", fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(24.dp))
+            BotAvatar(shape, color, 120.dp, starred = editing?.isDefault == true)
+            Spacer(Modifier.height(24.dp))
+            RoundField(name, { if (it.length <= 40) name = it }, "为 Bot 取个名字", center = true, fontSize = 20)
+            Spacer(Modifier.height(24.dp))
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                maxItemsInEachRow = 5,
+            ) {
+                BotLook.shapes.forEach { s ->
+                    val selected = s == shape
+                    Box(
+                        Modifier
+                            .size(60.dp)
+                            .border(if (selected) 2.dp else 0.dp, if (selected) Color(0xFFBDBDBD) else Color.Transparent, CircleShape)
+                            .clickable { shape = s }
+                            .padding(6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { BotAvatar(s, color, 46.dp) }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                maxItemsInEachRow = 6,
+            ) {
+                BotLook.colors.forEach { c ->
+                    val selected = c == color
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .border(if (selected) 2.dp else 0.dp, if (selected) Color(0xFFBDBDBD) else Color.Transparent, CircleShape)
+                            .padding(5.dp)
+                            .background(parseHexColor(c), CircleShape)
+                            .clickable { color = c },
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                Modifier.fillMaxWidth().clickable { showInstructions = !showInstructions }.padding(vertical = 8.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("设定", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.width(6.dp))
+                Text("告诉它扮演谁、怎么说话", fontSize = 13.sp, color = Palette.Muted, modifier = Modifier.weight(1f))
+                Icon(if (showInstructions) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = Palette.Muted)
+            }
+            AnimatedVisibility(showInstructions) {
+                RoundField(
+                    instructions, { instructions = it }, "例如：你是一位耐心的英语老师，回答简洁。",
+                    singleLine = false, minLines = 4, fontSize = 15,
+                )
+            }
+            error?.let {
+                Spacer(Modifier.height(12.dp))
+                Text(it, color = Palette.Danger, fontSize = 14.sp)
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp)) {
+            PrimaryButton(if (editing == null) "创建" else "保存", enabled = valid, loading = saving) { save() }
+        }
+        }
+    }
+}
+
+/** “连接应用”占位面板。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppsSheet(onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Palette.Sheet, dragHandle = null) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircleButton(Icons.Outlined.Close, "关闭", size = 48.dp) { scope.launch { sheetState.hide(); onDismiss() } }
+                Spacer(Modifier.width(16.dp))
+                Text("连接应用", fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(48.dp))
+            Icon(Icons.Outlined.Apps, null, tint = Palette.Faint, modifier = Modifier.size(56.dp).align(Alignment.CenterHorizontally))
+            Spacer(Modifier.height(12.dp))
+            Text("即将推出", fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Text(
+                "以后可以把邮箱、日历、笔记等应用连接给 Bot 使用。",
+                color = Palette.Muted, fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
+            )
+            Spacer(Modifier.height(64.dp))
+        }
+    }
+}
