@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -23,9 +24,13 @@ type Bot struct {
 	LastMessageAt      *time.Time `json:"last_message_at"`
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
+	// Skills is filled in by the API layer from EnabledSkills and the skill registry.
+	Skills []string `json:"skills"`
 
-	Summary     string `json:"-"`
-	SummaryUpto string `json:"-"`
+	// EnabledSkills is the stored setting: nil = all skills, else these names.
+	EnabledSkills *[]string `json:"-"`
+	Summary       string    `json:"-"`
+	SummaryUpto   string    `json:"-"`
 }
 
 type BotInput struct {
@@ -33,6 +38,7 @@ type BotInput struct {
 	Shape        string
 	Color        string
 	Instructions string
+	Skills       *[]string // nil = all skills
 }
 
 type BotPatch struct {
@@ -40,6 +46,17 @@ type BotPatch struct {
 	Shape        *string
 	Color        *string
 	Instructions *string
+	// Skills: nil leaves the setting alone; AllSkills resets it to "every skill".
+	Skills    *[]string
+	AllSkills bool
+}
+
+func skillsJSON(v *[]string) any {
+	if v == nil {
+		return nil
+	}
+	b, _ := json.Marshal(*v)
+	return string(b)
 }
 
 type execer interface {
@@ -53,8 +70,8 @@ func insertBot(ctx context.Context, db execer, userID string, in BotInput, isDef
 	if isDefault {
 		def = 1
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO bots(id,user_id,name,shape,color,instructions,is_default,created_at,updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?)`, id, userID, in.Name, in.Shape, in.Color, in.Instructions, def, ts, ts)
+	_, err := db.ExecContext(ctx, `INSERT INTO bots(id,user_id,name,shape,color,instructions,skills,is_default,created_at,updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`, id, userID, in.Name, in.Shape, in.Color, in.Instructions, skillsJSON(in.Skills), def, ts, ts)
 	return id, err
 }
 
@@ -66,15 +83,15 @@ func (s *Store) CreateBot(ctx context.Context, userID string, in BotInput) (*Bot
 	return s.Bot(ctx, userID, id)
 }
 
-const botCols = `id,user_id,name,shape,color,instructions,is_default,summary,summary_upto,
+const botCols = `id,user_id,name,shape,color,instructions,skills,is_default,summary,summary_upto,
 	last_assistant_id > last_read_id, last_message_preview,last_message_at,created_at,updated_at`
 
 func scanBot(sc interface{ Scan(...any) error }) (*Bot, error) {
 	var b Bot
 	var created, updated string
 	var lastAt sql.NullString
-	var preview sql.NullString
-	if err := sc.Scan(&b.ID, &b.UserID, &b.Name, &b.Shape, &b.Color, &b.Instructions, &b.IsDefault,
+	var preview, skills sql.NullString
+	if err := sc.Scan(&b.ID, &b.UserID, &b.Name, &b.Shape, &b.Color, &b.Instructions, &skills, &b.IsDefault,
 		&b.Summary, &b.SummaryUpto, &b.Unread, &preview, &lastAt, &created, &updated); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -82,6 +99,12 @@ func scanBot(sc interface{ Scan(...any) error }) (*Bot, error) {
 		return nil, err
 	}
 	b.CreatedAt, b.UpdatedAt = parseTime(created), parseTime(updated)
+	if skills.Valid {
+		list := []string{}
+		if err := json.Unmarshal([]byte(skills.String), &list); err == nil {
+			b.EnabledSkills = &list
+		}
+	}
 	if preview.Valid {
 		b.LastMessagePreview = &preview.String
 	}
@@ -137,8 +160,10 @@ func (s *Store) SearchBots(ctx context.Context, userID, q string) ([]*Bot, error
 func (s *Store) UpdateBot(ctx context.Context, userID, id string, p BotPatch) (*Bot, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE bots SET
 		name=COALESCE(?,name), shape=COALESCE(?,shape), color=COALESCE(?,color),
-		instructions=COALESCE(?,instructions), updated_at=? WHERE id=? AND user_id=?`,
-		p.Name, p.Shape, p.Color, p.Instructions, now(), id, userID)
+		instructions=COALESCE(?,instructions),
+		skills=CASE WHEN ? THEN NULL ELSE COALESCE(?,skills) END,
+		updated_at=? WHERE id=? AND user_id=?`,
+		p.Name, p.Shape, p.Color, p.Instructions, p.AllSkills, skillsJSON(p.Skills), now(), id, userID)
 	if err != nil {
 		return nil, err
 	}

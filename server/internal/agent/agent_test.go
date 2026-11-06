@@ -2,14 +2,17 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"icedot.local/server/internal/files"
 	"icedot.local/server/internal/llm"
+	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
 )
 
@@ -125,5 +128,52 @@ func TestCancelledReplyMarkedAbandoned(t *testing.T) {
 	msgs, _ := r.buildContext(ctx, bot)
 	if len(msgs) != 4 || msgs[2].Role != llm.Assistant || !strings.Contains(msgs[2].Content, "停止") {
 		t.Fatalf("cancelled reply not represented: %+v", msgs)
+	}
+}
+
+func TestSkillsInPromptAndTools(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "trip"), 0o755)
+	os.WriteFile(filepath.Join(dir, "trip/SKILL.md"), []byte("---\ntitle: 旅行\ndescription: 规划行程\n---\n按天排行程"), 0o644)
+	os.WriteFile(filepath.Join(dir, "trip/tpl.md"), []byte("模板内容"), 0o644)
+	reg, _ := skills.Load(dir)
+	r, st, bot := newRunner(t, llm.Fake{}, Options{Skills: reg})
+	ctx := context.Background()
+
+	msgs, _ := r.buildContext(ctx, bot)
+	if !strings.Contains(msgs[0].Content, "- trip（旅行）：规划行程") {
+		t.Fatalf("skill missing from prompt:\n%s", msgs[0].Content)
+	}
+	byName := map[string]tool{}
+	for _, tl := range r.tools(bot) {
+		byName[tl.name] = tl
+	}
+	env := toolEnv{userID: bot.UserID, bot: bot}
+	res, err := byName["load_skill"].run(ctx, env, json.RawMessage(`{"name":"trip"}`))
+	if err != nil || !strings.Contains(res.Text, "按天排行程") || !strings.Contains(res.Text, "- tpl.md") {
+		t.Fatalf("load_skill: %q %v", res.Text, err)
+	}
+	res, err = byName["read_skill_file"].run(ctx, env, json.RawMessage(`{"name":"trip","path":"tpl.md"}`))
+	if err != nil || res.Text != "模板内容" {
+		t.Fatalf("read_skill_file: %q %v", res.Text, err)
+	}
+
+	// Turning the skill off applies at once, even to a bot snapshot taken earlier.
+	none := []string{}
+	if _, err := st.UpdateBot(ctx, bot.UserID, bot.ID, store.BotPatch{Skills: &none}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := byName["load_skill"].run(ctx, env, json.RawMessage(`{"name":"trip"}`)); err == nil {
+		t.Fatal("disabled skill must not load")
+	}
+	fresh, _ := st.Bot(ctx, bot.UserID, bot.ID)
+	msgs, _ = r.buildContext(ctx, fresh)
+	if strings.Contains(msgs[0].Content, "# 技能") {
+		t.Fatal("no skills section when none enabled")
+	}
+	for _, tl := range r.tools(fresh) {
+		if tl.name == "load_skill" {
+			t.Fatal("skill tools should be hidden when no skills are enabled")
+		}
 	}
 }

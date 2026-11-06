@@ -27,6 +27,8 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +77,8 @@ fun AttachmentsView(app: AppController, attachments: List<Attachment>, alignEnd:
 
 private fun iconFor(a: Attachment): ImageVector = when {
     a.mime == "application/pdf" || a.extension == "pdf" -> Icons.Outlined.PictureAsPdf
+    a.extension in setOf("pptx", "ppt", "key") || a.mime.contains("presentation") -> Icons.Outlined.Slideshow
+    a.extension in setOf("docx", "doc") || a.mime.contains("wordprocessing") -> Icons.Outlined.Article
     a.mime.contains("zip") || a.extension in setOf("zip", "gz", "tar", "7z") -> Icons.Outlined.FolderZip
     a.mime == "text/csv" || a.extension in setOf("csv", "tsv", "xlsx", "xls") -> Icons.Outlined.TableChart
     a.extension in setOf("md", "markdown", "txt", "log") -> Icons.Outlined.Description
@@ -96,7 +100,7 @@ fun FileCard(app: AppController, attachment: Attachment) {
         scope.launch {
             try {
                 val bytes = app.api.download(attachment)
-                actions.open(attachment.displayName, attachment.mime, bytes)
+                actions.share(attachment.displayName, attachment.mime, bytes)
             } catch (e: ApiException) {
                 app.report(e)
             } catch (e: Exception) {

@@ -118,7 +118,7 @@ fun HomeScreen(app: AppController) {
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CircleButton(Icons.Outlined.AddToPhotos, "连接应用") { showApps = true }
+            CircleButton(Icons.Outlined.AddToPhotos, "技能与应用") { showApps = true }
             Spacer(Modifier.width(12.dp))
             SearchPill(Modifier.weight(1f)) { app.open(Screen.Search) }
         }
@@ -130,7 +130,7 @@ fun HomeScreen(app: AppController) {
             app.open(Screen.Chat(bot.id))
         }
     }
-    if (showApps) AppsSheet { showApps = false }
+    if (showApps) AppsSheet(app) { showApps = false }
 }
 
 @Composable

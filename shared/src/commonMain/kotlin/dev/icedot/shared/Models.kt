@@ -20,6 +20,8 @@ data class Bot(
     val shape: String = "round",
     val color: String = "#111111",
     val instructions: String = "",
+    /** Skills this bot may use (resolved by the server). */
+    val skills: List<String> = emptyList(),
     @SerialName("is_default") val isDefault: Boolean = false,
     val unread: Boolean = false,
     val busy: Boolean = false,
@@ -155,7 +157,21 @@ data class BotDraft(
     val shape: String,
     val color: String,
     val instructions: String = "",
+    /** Enabled skill names; null = every skill on the server, including ones added later. */
+    val skills: List<String>? = null,
 )
+
+@Serializable
+data class Skill(
+    val name: String,
+    val title: String = "",
+    val description: String = "",
+) {
+    val displayTitle: String get() = title.ifBlank { name }
+}
+
+@Serializable
+internal data class SkillsResponse(val skills: List<Skill> = emptyList())
 
 @Serializable
 internal data class SendMessageRequest(

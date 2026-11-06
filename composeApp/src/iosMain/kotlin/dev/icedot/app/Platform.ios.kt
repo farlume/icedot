@@ -9,6 +9,9 @@ import kotlinx.cinterop.usePinned
 import platform.Foundation.NSData
 import platform.Foundation.create
 import platform.Foundation.writeToFile
+import platform.QuickLook.QLPreviewController
+import platform.QuickLook.QLPreviewControllerDataSourceProtocol
+import platform.QuickLook.QLPreviewItemProtocol
 import platform.UIKit.popoverPresentationController
 import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerFilter
@@ -82,10 +85,22 @@ private fun ByteArray.toNSData(): NSData = if (isEmpty()) NSData() else usePinne
 actual fun rememberFileActions(): FileActions = remember {
     object : FileActions {
         override fun open(name: String, mime: String, bytes: ByteArray) {
-            val safe = name.replace(Regex("[/\\\\:]"), "_").ifBlank { "file" }
-            val path = platform.Foundation.NSTemporaryDirectory() + safe
-            bytes.toNSData().writeToFile(path, atomically = true)
-            val url = platform.Foundation.NSURL.fileURLWithPath(path)
+            val url = tempFile(name, bytes)
+            val vc = topViewController() ?: return
+            // QuickLook previews PDF, Office documents, images and text, and has its own share button.
+            if (QLPreviewController.canPreviewItem(url as QLPreviewItemProtocol)) {
+                val source = PreviewSource(url)
+                currentPreview = source // the data source is held weakly
+                val ql = QLPreviewController()
+                ql.dataSource = source
+                vc.presentViewController(ql, animated = true, completion = null)
+            } else {
+                share(name, mime, bytes)
+            }
+        }
+
+        override fun share(name: String, mime: String, bytes: ByteArray) {
+            val url = tempFile(name, bytes)
             val vc = topViewController() ?: return
             val share = platform.UIKit.UIActivityViewController(activityItems = listOf(url), applicationActivities = null)
             // iPad 需要锚点
@@ -93,4 +108,19 @@ actual fun rememberFileActions(): FileActions = remember {
             vc.presentViewController(share, animated = true, completion = null)
         }
     }
+}
+
+private fun tempFile(name: String, bytes: ByteArray): platform.Foundation.NSURL {
+    val safe = name.replace(Regex("[/\\\\:]"), "_").ifBlank { "file" }
+    val path = platform.Foundation.NSTemporaryDirectory() + safe
+    bytes.toNSData().writeToFile(path, atomically = true)
+    return platform.Foundation.NSURL.fileURLWithPath(path)
+}
+
+private var currentPreview: PreviewSource? = null
+
+private class PreviewSource(private val url: platform.Foundation.NSURL) : platform.darwin.NSObject(), QLPreviewControllerDataSourceProtocol {
+    override fun numberOfPreviewItemsInPreviewController(controller: QLPreviewController): Long = 1
+    override fun previewController(controller: QLPreviewController, previewItemAtIndex: Long): QLPreviewItemProtocol =
+        url as QLPreviewItemProtocol
 }

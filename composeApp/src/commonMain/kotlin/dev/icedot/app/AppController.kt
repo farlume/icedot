@@ -9,6 +9,7 @@ import dev.icedot.shared.Bot
 import dev.icedot.shared.ErrorCode
 import dev.icedot.shared.IcedotApi
 import dev.icedot.shared.SessionStore
+import dev.icedot.shared.Skill
 import dev.icedot.shared.User
 import dev.icedot.shared.userMessage
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +79,7 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
         stack.clear()
         stack.add(Screen.Home)
         bots.clear()
+        skills = null
         phase = Phase.LoggedIn
         refreshBots()
     }
@@ -96,6 +98,7 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
         api = IcedotApi(store.serverUrl)
         user = null
         bots.clear()
+        skills = null
         stack.clear()
         stack.add(Screen.Home)
         phase = Phase.LoggedOut
@@ -124,6 +127,24 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
     }
 
     fun bot(id: String): Bot? = bots.firstOrNull { it.id == id }
+
+    /** Skills available on the server; null until loaded. */
+    var skills by mutableStateOf<List<Skill>?>(null)
+        private set
+    private var skillsJob: Job? = null
+
+    fun loadSkills(force: Boolean = false) {
+        if ((skills != null && !force) || skillsJob?.isActive == true) return
+        skillsJob = scope.launch {
+            try {
+                skills = api.skills()
+            } catch (e: ApiException) {
+                if (skills == null) report(e)
+            }
+        }
+    }
+
+    fun skillTitle(name: String): String = skills?.firstOrNull { it.name == name }?.displayTitle ?: name
 
     fun upsertBot(bot: Bot) {
         val i = bots.indexOfFirst { it.id == bot.id }

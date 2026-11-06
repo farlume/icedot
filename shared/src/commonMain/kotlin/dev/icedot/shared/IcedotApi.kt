@@ -29,6 +29,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * icedot 服务端 API（docs/api.md）。[baseUrl] 形如 `http://localhost:8080`，不带结尾斜杠。
@@ -111,16 +116,18 @@ class IcedotApi(
     suspend fun createBot(draft: BotDraft): Bot = call(Bot.serializer()) {
         http.post(url("/api/bots")) {
             auth()
-            jsonBody(BotDraft.serializer(), draft)
+            setBody(TextContent(draftJson(draft), ContentType.Application.Json))
         }
     }
 
     suspend fun updateBot(id: String, draft: BotDraft): Bot = call(Bot.serializer()) {
         http.patch(url("/api/bots/$id")) {
             auth()
-            jsonBody(BotDraft.serializer(), draft)
+            setBody(TextContent(draftJson(draft), ContentType.Application.Json))
         }
     }
+
+    suspend fun skills(): List<Skill> = call(SkillsResponse.serializer()) { http.get(url("/api/skills")) { auth() } }.skills
 
     suspend fun deleteBot(id: String) = callUnit { http.delete(url("/api/bots/$id")) { auth() } }
 
@@ -233,3 +240,12 @@ class IcedotApi(
 
     fun close() = http.close()
 }
+
+/** Bot drafts always carry "skills" — an explicit null means "every skill" — which the shared Json (explicitNulls = false) would drop. */
+internal fun draftJson(draft: BotDraft): String = buildJsonObject {
+    put("name", draft.name)
+    put("shape", draft.shape)
+    put("color", draft.color)
+    put("instructions", draft.instructions)
+    put("skills", draft.skills?.let { list -> JsonArray(list.map(::JsonPrimitive)) } ?: JsonNull)
+}.toString()

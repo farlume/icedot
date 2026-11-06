@@ -16,7 +16,11 @@ internal val SupportedImageMimes = setOf("image/png", "image/jpeg", "image/webp"
 
 /** 把下载好的文件交给系统打开/分享/保存。 */
 interface FileActions {
+    /** Show the file with the system viewer (or hand it to an app that can). */
     fun open(name: String, mime: String, bytes: ByteArray)
+
+    /** Offer the file to other apps / save it. */
+    fun share(name: String, mime: String, bytes: ByteArray) = open(name, mime, bytes)
 }
 
 @Composable

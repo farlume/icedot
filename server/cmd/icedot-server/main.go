@@ -16,6 +16,8 @@ import (
 	"icedot.local/server/internal/files"
 	"icedot.local/server/internal/httpapi"
 	"icedot.local/server/internal/llm"
+	"icedot.local/server/internal/sandbox"
+	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
 )
 
@@ -56,8 +58,28 @@ func run(log *slog.Logger) error {
 		images = llm.NewOpenAIImages(cfg.ImageBaseURL, cfg.ImageAPIKey, cfg.ImageModel, cfg.ImageSize)
 	}
 
+	reg, serrs := skills.Load(cfg.SkillsDir)
+	for _, e := range serrs {
+		log.Warn("skipping skill", "err", e)
+	}
+	log.Info("skills", "dir", cfg.SkillsDir, "loaded", skills.Names(reg.All()))
+
+	opts := agent.Options{ContextTokens: cfg.ContextTokens, MaxSteps: cfg.MaxSteps, Skills: reg}
+	if cfg.SandboxImage != "off" {
+		sb, err := sandbox.New(context.Background(), sandbox.Config{
+			Image: cfg.SandboxImage, Root: filepath.Join(cfg.DataDir, "workspaces"),
+			SkillsDir: cfg.SkillsDir, Network: cfg.SandboxNetwork,
+		})
+		if err != nil {
+			log.Warn("sandbox disabled: run_command and script-based skills are unavailable", "err", err)
+		} else {
+			log.Info("sandbox", "image", cfg.SandboxImage, "network", cfg.SandboxNetwork)
+			opts.Sandbox = sb
+		}
+	}
+
 	fs := &files.Service{Dir: filepath.Join(cfg.DataDir, "files"), Store: st}
-	runner := agent.NewRunner(st, fs, provider, images, agent.Options{ContextTokens: cfg.ContextTokens, MaxSteps: cfg.MaxSteps}, log)
+	runner := agent.NewRunner(st, fs, provider, images, opts, log)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           httpapi.New(st, fs, runner, log).Handler(),

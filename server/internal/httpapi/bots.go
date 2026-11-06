@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
 )
 
@@ -16,9 +18,16 @@ var (
 	reColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 )
 
+// withBusy fills the fields that come from the runner rather than the store:
+// whether a turn is running, and the skills the bot can use.
 func (s *Server) withBusy(b *store.Bot) *store.Bot {
 	b.Busy = s.runner.Busy(b.ID)
+	b.Skills = skills.Names(s.runner.Skills().Resolve(b.EnabledSkills))
 	return b
+}
+
+func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"skills": s.runner.Skills().All()})
 }
 
 // loadBot resolves {id} for the current user, writing 404 on miss.
@@ -52,10 +61,32 @@ type botBody struct {
 	Shape        *string `json:"shape"`
 	Color        *string `json:"color"`
 	Instructions *string `json:"instructions"`
+	// Skills: an array of enabled skill names, or null for "all skills".
+	// Absent leaves the setting unchanged (on create: all skills).
+	Skills skillsField `json:"skills"`
+}
+
+// skillsField tells an absent "skills" key apart from an explicit null.
+type skillsField struct {
+	Set   bool
+	Names *[]string
+}
+
+func (f *skillsField) UnmarshalJSON(b []byte) error {
+	f.Set = true
+	if string(b) == "null" {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal(b, &names); err != nil {
+		return err
+	}
+	f.Names = &names
+	return nil
 }
 
 // validate trims and checks the provided fields; create requires name/shape/color.
-func (b *botBody) validate(create bool) string {
+func (b *botBody) validate(create bool, reg *skills.Registry) string {
 	if b.Name != nil {
 		n := strings.TrimSpace(*b.Name)
 		b.Name = &n
@@ -84,6 +115,20 @@ func (b *botBody) validate(create bool) string {
 	if b.Instructions != nil && utf8.RuneCountInString(*b.Instructions) > 4000 {
 		return "设定不能超过 4000 个字符"
 	}
+	if b.Skills.Names != nil {
+		seen := map[string]bool{}
+		clean := []string{}
+		for _, n := range *b.Skills.Names {
+			if reg.Get(n) == nil {
+				return "未知技能：" + n
+			}
+			if !seen[n] {
+				seen[n] = true
+				clean = append(clean, n)
+			}
+		}
+		b.Skills.Names = &clean
+	}
 	return ""
 }
 
@@ -92,7 +137,7 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if msg := body.validate(true); msg != "" {
+	if msg := body.validate(true, s.runner.Skills()); msg != "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
@@ -100,6 +145,7 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
 	if body.Instructions != nil {
 		in.Instructions = *body.Instructions
 	}
+	in.Skills = body.Skills.Names
 	b, err := s.store.CreateBot(r.Context(), currentUser(r).ID, in)
 	if err != nil {
 		s.internal(w, r, err)
@@ -119,12 +165,13 @@ func (s *Server) updateBot(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if msg := body.validate(false); msg != "" {
+	if msg := body.validate(false, s.runner.Skills()); msg != "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
 	b, err := s.store.UpdateBot(r.Context(), currentUser(r).ID, r.PathValue("id"),
-		store.BotPatch{Name: body.Name, Shape: body.Shape, Color: body.Color, Instructions: body.Instructions})
+		store.BotPatch{Name: body.Name, Shape: body.Shape, Color: body.Color, Instructions: body.Instructions,
+			Skills: body.Skills.Names, AllSkills: body.Skills.Set && body.Skills.Names == nil})
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "Bot 不存在")
 		return
@@ -148,6 +195,7 @@ func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 	default:
 		s.runner.Stop(id)
+		s.runner.ForgetBot(id)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

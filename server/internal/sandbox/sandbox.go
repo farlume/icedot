@@ -1,0 +1,306 @@
+// Package sandbox runs bot commands in throwaway Docker containers.
+//
+// Each bot has a persistent workspace directory on the host, bind-mounted at
+// /workspace. The skills directory is mounted read-only at /skills so skill
+// scripts can be run as-is. Containers have no network by default, run as an
+// unprivileged user with a read-only root filesystem, and are limited in CPU,
+// memory, process count and wall time.
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Image     string        // e.g. icedot-sandbox:1
+	Docker    string        // docker binary; default "docker"
+	Root      string        // host dir holding one workspace per bot
+	SkillsDir string        // host dir mounted read-only at /skills; may be empty
+	Network   bool          // allow outbound network
+	Timeout   time.Duration // default and max per command
+	Memory    string        // e.g. "1g"
+	CPUs      string        // e.g. "1"
+}
+
+type Docker struct {
+	cfg Config
+}
+
+const (
+	maxOutput        = 12 << 10 // bytes of stdout+stderr returned to the model
+	maxWorkspaceFile = 10 << 20
+)
+
+// New checks that Docker answers and the image exists.
+func New(ctx context.Context, cfg Config) (*Docker, error) {
+	if cfg.Docker == "" {
+		cfg.Docker = "docker"
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 120 * time.Second
+	}
+	if cfg.Memory == "" {
+		cfg.Memory = "1g"
+	}
+	if cfg.CPUs == "" {
+		cfg.CPUs = "1"
+	}
+	root, err := filepath.Abs(cfg.Root)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Root = root
+	if cfg.SkillsDir != "" {
+		if cfg.SkillsDir, err = filepath.Abs(cfg.SkillsDir); err != nil {
+			return nil, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, cfg.Docker, "image", "inspect", "--format", "{{.Id}}", cfg.Image).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("sandbox image %s unavailable: %v: %s", cfg.Image, err, strings.TrimSpace(string(out)))
+	}
+	return &Docker{cfg: cfg}, nil
+}
+
+// Workspace returns (and creates) the host directory of a bot's workspace.
+func (d *Docker) Workspace(botID string) (string, error) {
+	if botID == "" || strings.ContainsAny(botID, `/\.`) {
+		return "", errors.New("bad bot id")
+	}
+	dir := filepath.Join(d.cfg.Root, botID)
+	// World-writable so the container's uid 1000 can write regardless of the host uid.
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return "", err
+	}
+	os.Chmod(dir, 0o777)
+	return dir, nil
+}
+
+// RemoveWorkspace deletes a bot's workspace (when the bot is deleted).
+func (d *Docker) RemoveWorkspace(botID string) error {
+	if botID == "" || strings.ContainsAny(botID, `/\.`) {
+		return errors.New("bad bot id")
+	}
+	return os.RemoveAll(filepath.Join(d.cfg.Root, botID))
+}
+
+// Result of one command.
+type Result struct {
+	ExitCode int
+	Output   string // combined stdout+stderr, truncated
+	TimedOut bool
+	Duration time.Duration
+}
+
+// Run executes a shell command in the bot's workspace.
+func (d *Docker) Run(ctx context.Context, botID, command string, timeout time.Duration) (*Result, error) {
+	ws, err := d.Workspace(botID)
+	if err != nil {
+		return nil, err
+	}
+	if timeout <= 0 || timeout > d.cfg.Timeout {
+		timeout = d.cfg.Timeout
+	}
+	name := "icedot-" + randHex(6)
+	args := []string{"run", "--rm", "-i", "--name", name,
+		"--user", "1000:1000",
+		"--read-only", "--tmpfs", "/tmp:rw,size=256m", "--tmpfs", "/home/bot:rw,size=256m,uid=1000,gid=1000",
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--pids-limit", "256", "--memory", d.cfg.Memory, "--cpus", d.cfg.CPUs,
+		"-e", "HOME=/home/bot",
+		"-v", ws + ":/workspace:rw", "-w", "/workspace",
+	}
+	if !d.cfg.Network {
+		args = append(args, "--network", "none")
+	}
+	if d.cfg.SkillsDir != "" {
+		if _, err := os.Stat(d.cfg.SkillsDir); err == nil {
+			args = append(args, "-v", d.cfg.SkillsDir+":/skills:ro")
+		}
+	}
+	args = append(args, d.cfg.Image, "bash", "-lc", command)
+
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, d.cfg.Docker, args...)
+	var out limitedBuffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Stdin = strings.NewReader("")
+	start := time.Now()
+	err = cmd.Run()
+	res := &Result{Output: out.String(), Duration: time.Since(start)}
+	if runCtx.Err() != nil {
+		// Killing the docker client does not stop the container; do it explicitly.
+		kctx, kcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		exec.CommandContext(kctx, d.cfg.Docker, "rm", "-f", name).Run()
+		kcancel()
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // the turn was cancelled
+		}
+		res.TimedOut, res.ExitCode = true, -1
+		return res, nil
+	}
+	var ee *exec.ExitError
+	switch {
+	case errors.As(err, &ee):
+		res.ExitCode = ee.ExitCode()
+		if res.ExitCode == 125 { // docker itself failed to start the container
+			return nil, fmt.Errorf("sandbox: %s", strings.TrimSpace(res.Output))
+		}
+	case err != nil:
+		return nil, err
+	}
+	return res, nil
+}
+
+// WriteFile writes a file into the workspace (creating parent dirs).
+func (d *Docker) WriteFile(botID, rel string, data []byte) (string, error) {
+	p, rel, err := d.resolve(botID, rel)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o777); err != nil {
+		return "", err
+	}
+	return rel, os.WriteFile(p, data, 0o666)
+}
+
+// ReadFile reads a workspace file (up to 10 MB).
+func (d *Docker) ReadFile(botID, rel string) ([]byte, string, error) {
+	p, rel, err := d.resolve(botID, rel)
+	if err != nil {
+		return nil, "", err
+	}
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return nil, "", fmt.Errorf("文件不存在：%s", rel)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("不是普通文件：%s", rel) // also refuses symlinks planted by commands
+	}
+	if fi.Size() > maxWorkspaceFile {
+		return nil, "", fmt.Errorf("文件过大（%d 字节，上限 10MB）", fi.Size())
+	}
+	data, err := os.ReadFile(p)
+	return data, rel, err
+}
+
+// List returns workspace files (relative paths) with sizes, at most limit.
+func (d *Docker) List(botID string, limit int) ([]string, error) {
+	ws, err := d.Workspace(botID)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	err = filepath.WalkDir(ws, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || p == ws {
+			return nil
+		}
+		if strings.HasPrefix(e.Name(), ".") {
+			if e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if e.Type().IsRegular() {
+			rel, _ := filepath.Rel(ws, p)
+			info, _ := e.Info()
+			out = append(out, fmt.Sprintf("%s (%d B)", filepath.ToSlash(rel), info.Size()))
+		}
+		if len(out) >= limit {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	sort.Strings(out)
+	return out, err
+}
+
+// resolve maps a workspace-relative path (or one starting with /workspace/)
+// to a host path, refusing anything that escapes the workspace — including
+// through symlinks a command may have created.
+func (d *Docker) resolve(botID, rel string) (string, string, error) {
+	ws, err := d.Workspace(botID)
+	if err != nil {
+		return "", "", err
+	}
+	rel = strings.TrimSpace(rel)
+	rel = strings.TrimPrefix(rel, "/workspace")
+	clean := strings.TrimPrefix(path.Clean("/"+rel), "/")
+	if clean == "" || clean == "." {
+		return "", "", errors.New("路径不能为空")
+	}
+	p := filepath.Join(ws, filepath.FromSlash(clean))
+	// Walk the existing prefix and refuse symlinks anywhere along it.
+	cur := ws
+	for _, part := range strings.Split(clean, "/") {
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			break // the rest does not exist yet
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return "", "", fmt.Errorf("路径包含符号链接：%s", clean)
+		}
+	}
+	return p, clean, nil
+}
+
+// limitedBuffer keeps the first maxCapture bytes of output; String returns
+// the head and the tail (errors tend to be at the end).
+type limitedBuffer struct {
+	buf     bytes.Buffer
+	dropped int
+}
+
+const maxCapture = 1 << 20
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := maxCapture - b.buf.Len(); room >= len(p) {
+		b.buf.Write(p)
+	} else {
+		if room > 0 {
+			b.buf.Write(p[:room])
+		}
+		b.dropped += len(p) - max(room, 0)
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string {
+	data := b.buf.Bytes()
+	if len(data) <= maxOutput && b.dropped == 0 {
+		return strings.ToValidUTF8(string(data), "")
+	}
+	head, tail := maxOutput/3, maxOutput*2/3
+	if len(data) < head+tail {
+		head, tail = len(data), 0
+	}
+	omitted := len(data) - head - tail + b.dropped
+	out := strings.ToValidUTF8(string(data[:head]), "")
+	out += fmt.Sprintf("\n…（中间省略 %d 字节输出）…\n", omitted)
+	if tail > 0 {
+		out += strings.ToValidUTF8(string(data[len(data)-tail:]), "")
+	}
+	return out
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

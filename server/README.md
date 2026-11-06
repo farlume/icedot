@@ -19,7 +19,10 @@ go run ./cmd/icedot-server
 | `LLM_MODEL` | `deepseek-flash` | DeepSeek-V4.1-Flash |
 | `IMAGE_MODEL` / `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_SIZE` | – | 配置后启用 `generate_image`（OpenAI 兼容 `/images/generations`） |
 | `CONTEXT_TOKENS` | `128000` | 未压缩历史超过此估算值时，把较早部分合并进摘要 |
-| `MAX_STEPS` | `8` | 每轮最多调用模型次数（最后一次不给工具，强制作答） |
+| `SKILLS_DIR` | `./skills` | 技能目录，每个子目录一个 `SKILL.md`（见 docs/api.md「技能」），启动时加载 |
+| `SANDBOX_IMAGE` | `icedot-sandbox:1` | 执行 `run_command` 和技能脚本的 Docker 镜像；`off` 关闭沙箱。镜像不存在或 Docker 不可用时自动关闭并打日志 |
+| `SANDBOX_NETWORK` | 关 | 设为 `1` 允许沙箱命令联网 |
+| `MAX_STEPS` | `16` | 每轮最多调用模型次数（最后一次不给工具，强制作答） |
 | `ICEDOT_ADDR` / `ICEDOT_DATA_DIR` | `:8080` / `./data` | |
 
 ## 结构
@@ -34,3 +37,16 @@ go run ./cmd/icedot-server
 ```sh
 go vet ./... && go test -race ./...
 ```
+
+## 沙箱（技能脚本的运行环境）
+
+```bash
+# 构建一次（国内网络可加镜像参数）
+docker build -t icedot-sandbox:1 server/sandbox \
+  --build-arg APT_MIRROR=mirrors.aliyun.com \
+  --build-arg PIP_INDEX=https://mirrors.aliyun.com/pypi/simple
+```
+
+镜像内有 Python 3.12（weasyprint、python-pptx、python-docx、openpyxl、matplotlib、pandas、pypdf 等）和 Noto CJK 字体。工作区在 `$ICEDOT_DATA_DIR/workspaces/<bot id>`。
+
+内置技能：`pdf`（Markdown → PDF）、`pptx`（JSON → PPT）、`travel-planner`、`weekly-report`、`meeting-minutes`。新增技能：在 `skills/` 下建目录写 `SKILL.md`（可带脚本），重启服务即可。

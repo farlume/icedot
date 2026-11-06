@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"icedot.local/server/internal/files"
 	"icedot.local/server/internal/store"
 )
 
@@ -34,7 +33,7 @@ type tool struct {
 	run         func(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error)
 }
 
-func (r *Runner) tools() []tool {
+func (r *Runner) tools(bot *store.Bot) []tool {
 	ts := []tool{
 		{
 			name:        "get_current_time",
@@ -89,6 +88,9 @@ func (r *Runner) tools() []tool {
 			},
 		},
 	}
+	if len(r.opts.Skills.Resolve(bot.EnabledSkills)) > 0 {
+		ts = append(ts, r.skillTools()...)
+	}
 	if r.images != nil {
 		ts = append(ts, tool{
 			name:        "generate_image",
@@ -111,31 +113,10 @@ func (r *Runner) tools() []tool {
 			},
 		})
 	}
-	ts = append(ts, tool{
-		name: "deliver_file",
-		description: "把任务的成品（文档、报告、代码、表格、配置、数据等文本文件）作为文件交付给用户。" +
-			"内容较长、用户需要保存/复用、或用户明确要文件时使用；简短回答直接在回复里写。" +
-			"交付的文件会附在你本轮的最终回复下方，最终回复里简要说明交付了什么即可，不要再把全文贴一遍。" +
-			"支持扩展名：md txt csv tsv json yaml xml html css svg sql toml js ts py go kt java swift c cpp rs sh log ini。",
-		params: `{"type":"object","properties":{"filename":{"type":"string","description":"带扩展名的文件名，如 report.md"},"content":{"type":"string","description":"完整的文件内容"}},"required":["filename","content"]}`,
-		run: func(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error) {
-			var a struct{ Filename, Content string }
-			if err := json.Unmarshal(args, &a); err != nil {
-				return ToolResult{}, errors.New("参数格式错误")
-			}
-			f, err := r.files.SaveDeliverable(ctx, env.userID, a.Filename, []byte(a.Content))
-			switch {
-			case errors.Is(err, files.ErrBadName):
-				return ToolResult{}, errors.New("文件名不能为空")
-			case errors.Is(err, files.ErrUnsupported):
-				return ToolResult{}, errors.New("不支持的文件类型，请换用支持的扩展名")
-			case err != nil:
-				return ToolResult{}, err
-			}
-			return ToolResult{Text: fmt.Sprintf("文件 %s（%d 字节）已准备好，会随你本轮的最终回复一起交付给用户。", f.Name, f.Size),
-				Attachments: []store.Attachment{f.Attachment()}}, nil
-		},
-	})
+	if r.opts.Sandbox != nil {
+		ts = append(ts, r.workspaceTools()...)
+	}
+	ts = append(ts, r.deliverTool())
 	return ts
 }
 

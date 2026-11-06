@@ -70,7 +70,7 @@ func (s *Service) Save(ctx context.Context, userID, name string, data []byte) (*
 }
 
 // SaveDeliverable stores a file produced by a bot. Images are sniffed; other
-// files must be UTF-8 text with a known extension.
+// files must be UTF-8 text or a known document type with a known extension.
 func (s *Service) SaveDeliverable(ctx context.Context, userID, name string, data []byte) (*store.File, error) {
 	if len(data) > MaxSize {
 		return nil, errors.New("file too large")
@@ -84,8 +84,16 @@ func (s *Service) SaveDeliverable(ctx context.Context, userID, name string, data
 	}
 	ext := strings.ToLower(filepath.Ext(name))
 	mt, ok := textTypes[ext]
-	if !ok || !utf8.Valid(data) {
+	if ok && !utf8.Valid(data) {
 		return nil, ErrUnsupported
+	}
+	if !ok {
+		// Binary documents, accepted only when the content matches the extension.
+		bt, known := binaryTypes[ext]
+		if !known || !bytes.HasPrefix(data, []byte(bt.magic)) {
+			return nil, ErrUnsupported
+		}
+		mt = bt.mime
 	}
 	f := &store.File{ID: store.NewFileID(), UserID: userID, Name: name, Mime: mt, Size: int64(len(data))}
 	return f, s.write(ctx, f, ext, data)
@@ -150,4 +158,12 @@ func (s *Service) DataURL(f *store.File) (string, error) {
 		return "", err
 	}
 	return "data:" + f.Mime + ";base64," + base64.StdEncoding.EncodeToString(b), nil
+}
+
+var binaryTypes = map[string]struct{ mime, magic string }{
+	".pdf":  {"application/pdf", "%PDF-"},
+	".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "PK\x03\x04"},
+	".xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "PK\x03\x04"},
+	".pptx": {"application/vnd.openxmlformats-officedocument.presentationml.presentation", "PK\x03\x04"},
+	".zip":  {"application/zip", "PK\x03\x04"},
 }

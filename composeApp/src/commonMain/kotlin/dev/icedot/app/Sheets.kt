@@ -26,7 +26,16 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import dev.icedot.shared.Skill
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -61,6 +70,9 @@ fun BotEditorSheet(app: AppController, editing: Bot?, onDismiss: () -> Unit, onS
     var color by remember { mutableStateOf(editing?.color ?: "#13B8A6") }
     var instructions by remember { mutableStateOf(editing?.instructions ?: "") }
     var showInstructions by remember { mutableStateOf(!editing?.instructions.isNullOrBlank()) }
+    // null = every skill (the default for new bots and bots never customised).
+    var enabledSkills by remember { mutableStateOf(editing?.skills?.toSet()) }
+    LaunchedEffect(Unit) { app.loadSkills() }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val valid = name.trim().isNotEmpty() && name.trim().length <= 40
@@ -71,7 +83,10 @@ fun BotEditorSheet(app: AppController, editing: Bot?, onDismiss: () -> Unit, onS
         error = null
         scope.launch {
             try {
-                val draft = BotDraft(name.trim(), shape, color, instructions.trim())
+                val all = app.skills?.map { it.name }?.toSet()
+                // Picking every skill means "follow the server", so new skills turn on too.
+                val skills = enabledSkills?.takeUnless { all != null && it.containsAll(all) }?.sorted()
+                val draft = BotDraft(name.trim(), shape, color, instructions.trim(), skills)
                 val bot = if (editing == null) app.api.createBot(draft) else app.api.updateBot(editing.id, draft)
                 app.upsertBot(bot)
                 sheetState.hide()
@@ -166,6 +181,24 @@ fun BotEditorSheet(app: AppController, editing: Bot?, onDismiss: () -> Unit, onS
                     singleLine = false, minLines = 4, fontSize = 15,
                 )
             }
+            val available = app.skills
+            if (!available.isNullOrEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("技能", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Bot 遇到相符的任务时会按技能说明来做", fontSize = 13.sp, color = Palette.Muted)
+                }
+                val on = enabledSkills ?: available.map { it.name }.toSet()
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Palette.Surface)) {
+                    available.forEachIndexed { i, sk ->
+                        if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = Palette.Chip)
+                        SkillRow(sk, checked = sk.name in on) { checked ->
+                            enabledSkills = if (checked) on + sk.name else on - sk.name
+                        }
+                    }
+                }
+            }
             error?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = Palette.Danger, fontSize = 14.sp)
@@ -178,29 +211,74 @@ fun BotEditorSheet(app: AppController, editing: Bot?, onDismiss: () -> Unit, onS
     }
 }
 
-/** “连接应用”占位面板。 */
+@Composable
+private fun SkillRow(skill: Skill, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(skill.displayTitle, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
+            Text(skill.description, fontSize = 13.sp, color = Palette.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked, onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = Palette.Ink, checkedThumbColor = Color.White, uncheckedBorderColor = Palette.Faint),
+        )
+    }
+}
+
+/** 技能与应用：列出服务端提供的技能；第三方应用连接以后接入。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppsSheet(onDismiss: () -> Unit) {
+fun AppsSheet(app: AppController, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { app.loadSkills(force = true) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Palette.Sheet, dragHandle = null) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircleButton(Icons.Outlined.Close, "关闭", size = 48.dp) { scope.launch { sheetState.hide(); onDismiss() } }
                 Spacer(Modifier.width(16.dp))
-                Text("连接应用", fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                Text("技能与应用", fontSize = 20.sp, fontWeight = FontWeight.Medium)
             }
-            Spacer(Modifier.height(48.dp))
-            Icon(Icons.Outlined.Apps, null, tint = Palette.Faint, modifier = Modifier.size(56.dp).align(Alignment.CenterHorizontally))
-            Spacer(Modifier.height(12.dp))
-            Text("即将推出", fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally))
-            Text(
-                "以后可以把邮箱、日历、笔记等应用连接给 Bot 使用。",
-                color = Palette.Muted, fontSize = 14.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
-            )
-            Spacer(Modifier.height(64.dp))
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Spacer(Modifier.height(20.dp))
+                Text("技能", fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp))
+                Text(
+                    "Bot 会在任务相符时自动使用。在 Bot 资料里可以为每个 Bot 单独开关。",
+                    fontSize = 13.sp, color = Palette.Muted, modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp),
+                )
+                val skills = app.skills
+                when {
+                    skills == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(16.dp), color = Palette.Ink, strokeWidth = 2.dp)
+                    skills.isEmpty() -> Text("服务端还没有配置技能", color = Palette.Muted, fontSize = 14.sp, modifier = Modifier.padding(4.dp))
+                    else -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Palette.Surface)) {
+                        skills.forEachIndexed { i, sk ->
+                            if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = Palette.Chip)
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Text(sk.displayTitle, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
+                                Text(sk.description, fontSize = 13.sp, color = Palette.Muted)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+                Text("连接应用", fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(20.dp)).background(Palette.Surface).padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Apps, null, tint = Palette.Faint, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("即将推出", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("以后可以把邮箱、日历、笔记等应用连接给 Bot 使用。", color = Palette.Muted, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
         }
     }
 }

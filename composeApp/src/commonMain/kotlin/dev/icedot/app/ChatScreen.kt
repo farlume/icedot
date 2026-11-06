@@ -48,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -75,6 +76,7 @@ import dev.icedot.shared.Bot
 import dev.icedot.shared.Message
 import dev.icedot.shared.MessageStatus
 import dev.icedot.shared.Role
+import dev.icedot.shared.ToolCall
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
@@ -87,6 +89,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
     val chat = remember(screen.botId) { ChatController(app, screen.botId, scope).also { it.start() } }
     var bot by remember(screen.botId) { mutableStateOf(app.bot(screen.botId)) }
     LaunchedEffect(screen.botId) {
+        app.loadSkills() // titles for "使用技能 · …" chips
         if (bot == null) {
             try {
                 bot = app.api.bot(screen.botId).also { app.upsertBot(it) }
@@ -160,6 +163,9 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
             Spacer(Modifier.height(76.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val reversed = chat.messages.asReversed()
+                // Tool results name their call by id; the arguments (e.g. which skill) live on the call.
+                val calls by remember { derivedStateOf { chat.messages.flatMap { it.toolCalls }.associateBy { it.id } } }
+                val callOf: (String?) -> ToolCall? = { id -> id?.let { calls[it] } }
                 LazyColumn(
                     state = listState,
                     reverseLayout = true,
@@ -168,7 +174,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(reversed, key = { it.id }) { m ->
-                        MessageItem(app, m, highlighted = m.id == highlight)
+                        MessageItem(app, m, highlighted = m.id == highlight, callOf = callOf)
                     }
                     if (chat.loadingOlder) item(key = "older") {
                         Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -266,7 +272,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
 }
 
 @Composable
-private fun MessageItem(app: AppController, m: Message, highlighted: Boolean) {
+private fun MessageItem(app: AppController, m: Message, highlighted: Boolean, callOf: (String?) -> ToolCall?) {
     val bg = if (highlighted) Color(0xFFFFF1C2) else null
     when (m.role) {
         Role.USER -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -276,7 +282,7 @@ private fun MessageItem(app: AppController, m: Message, highlighted: Boolean) {
             AttachmentsView(app, m.attachments, alignEnd = true)
         }
         Role.TOOL -> Column(Modifier.fillMaxWidth()) {
-            ToolChip("已使用 ${m.toolName ?: "工具"}")
+            ToolChip(toolLabel(app, m.toolName, callOf(m.toolCallId)?.arguments, running = false))
             AttachmentsView(app, m.attachments)
         }
         else -> Column(Modifier.fillMaxWidth()) {
@@ -289,7 +295,7 @@ private fun MessageItem(app: AppController, m: Message, highlighted: Boolean) {
                 )
                 streaming && m.toolCalls.isEmpty() -> Bubble("…", Palette.AssistantBubble, Modifier)
             }
-            if (streaming) m.toolCalls.forEach { ToolChip("正在使用 ${it.name}…") }
+            if (streaming) m.toolCalls.forEach { ToolChip(toolLabel(app, it.name, it.arguments, running = true)) }
             AttachmentsView(app, m.attachments)
             when (m.status) {
                 MessageStatus.ERROR -> Text("回复失败", color = Palette.Danger, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))

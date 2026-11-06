@@ -102,6 +102,8 @@ var migrations = []string{
 		created_at TEXT NOT NULL
 	);`,
 	`ALTER TABLE files ADD COLUMN name TEXT NOT NULL DEFAULT '';`,
+	// NULL = every skill on the server (the default); otherwise a JSON array of names.
+	`ALTER TABLE bots ADD COLUMN skills TEXT;`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

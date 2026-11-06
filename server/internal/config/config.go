@@ -10,31 +10,37 @@ import (
 )
 
 type Config struct {
-	Addr          string // ICEDOT_ADDR
-	DataDir       string // ICEDOT_DATA_DIR
-	LLMBaseURL    string // LLM_BASE_URL (OpenAI-compatible chat completions)
-	LLMAPIKey     string // LLM_API_KEY; empty → offline fake model
-	LLMModel      string // LLM_MODEL
-	ImageBaseURL  string // IMAGE_BASE_URL; defaults to LLM_BASE_URL
-	ImageAPIKey   string // IMAGE_API_KEY; defaults to LLM_API_KEY
-	ImageModel    string // IMAGE_MODEL; empty disables generate_image
-	ImageSize     string // IMAGE_SIZE; empty lets the provider choose
-	ContextTokens int    // CONTEXT_TOKENS: history budget before compaction
-	MaxSteps      int    // MAX_STEPS: model calls per user turn
+	Addr           string // ICEDOT_ADDR
+	DataDir        string // ICEDOT_DATA_DIR
+	SkillsDir      string // SKILLS_DIR: folders with SKILL.md
+	LLMBaseURL     string // LLM_BASE_URL (OpenAI-compatible chat completions)
+	LLMAPIKey      string // LLM_API_KEY; empty → offline fake model
+	LLMModel       string // LLM_MODEL
+	ImageBaseURL   string // IMAGE_BASE_URL; defaults to LLM_BASE_URL
+	ImageAPIKey    string // IMAGE_API_KEY; defaults to LLM_API_KEY
+	ImageModel     string // IMAGE_MODEL; empty disables generate_image
+	ImageSize      string // IMAGE_SIZE; empty lets the provider choose
+	ContextTokens  int    // CONTEXT_TOKENS: history budget before compaction
+	MaxSteps       int    // MAX_STEPS: model calls per user turn
+	SandboxImage   string // SANDBOX_IMAGE: Docker image for run_command; "off" disables the sandbox
+	SandboxNetwork bool   // SANDBOX_NETWORK=1 lets sandbox commands reach the network
 }
 
 func FromEnv() Config {
 	LoadDotEnv(".env")
 	c := Config{
-		Addr:          env("ICEDOT_ADDR", ":8080"),
-		DataDir:       env("ICEDOT_DATA_DIR", "./data"),
-		LLMBaseURL:    env("LLM_BASE_URL", "https://api.deepseek.com"),
-		LLMAPIKey:     os.Getenv("LLM_API_KEY"),
-		LLMModel:      env("LLM_MODEL", "deepseek-flash"),
-		ImageModel:    os.Getenv("IMAGE_MODEL"),
-		ImageSize:     os.Getenv("IMAGE_SIZE"),
-		ContextTokens: envInt("CONTEXT_TOKENS", 128000),
-		MaxSteps:      envInt("MAX_STEPS", 8),
+		Addr:           env("ICEDOT_ADDR", ":8080"),
+		DataDir:        env("ICEDOT_DATA_DIR", "./data"),
+		SkillsDir:      env("SKILLS_DIR", "./skills"),
+		LLMBaseURL:     env("LLM_BASE_URL", "https://api.deepseek.com"),
+		LLMAPIKey:      os.Getenv("LLM_API_KEY"),
+		LLMModel:       env("LLM_MODEL", "deepseek-flash"),
+		ImageModel:     os.Getenv("IMAGE_MODEL"),
+		ImageSize:      os.Getenv("IMAGE_SIZE"),
+		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
+		MaxSteps:       envInt("MAX_STEPS", 16),
+		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:1"),
+		SandboxNetwork: os.Getenv("SANDBOX_NETWORK") == "1",
 	}
 	c.ImageBaseURL = env("IMAGE_BASE_URL", c.LLMBaseURL)
 	c.ImageAPIKey = env("IMAGE_API_KEY", c.LLMAPIKey)

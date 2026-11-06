@@ -12,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"icedot.local/server/internal/files"
 	"icedot.local/server/internal/httpapi"
 	"icedot.local/server/internal/llm"
+	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
 )
 
@@ -31,6 +33,11 @@ type env struct {
 
 func newEnv(t *testing.T, p llm.Provider) *env {
 	t.Helper()
+	return newEnvWith(t, p, agent.Options{})
+}
+
+func newEnvWith(t *testing.T, p llm.Provider, opts agent.Options) *env {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
@@ -39,7 +46,7 @@ func newEnv(t *testing.T, p llm.Provider) *env {
 	t.Cleanup(func() { st.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	fs := &files.Service{Dir: filepath.Join(dir, "files"), Store: st}
-	r := agent.NewRunner(st, fs, p, nil, agent.Options{}, log)
+	r := agent.NewRunner(st, fs, p, nil, opts, log)
 	srv := httptest.NewServer(httpapi.New(st, fs, r, log).Handler())
 	t.Cleanup(func() { srv.Close(); r.Wait() })
 	return &env{t: t, srv: srv}
@@ -439,5 +446,57 @@ func TestDeliverableAttachedToFinalReply(t *testing.T) {
 	e.do("GET", "/api/bots", tok, nil, &bl)
 	if bl.Bots[0].Preview == nil || *bl.Bots[0].Preview == "" {
 		t.Fatal("expected a preview")
+	}
+}
+
+func TestBotSkills(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"alpha", "beta"} {
+		os.MkdirAll(filepath.Join(dir, n), 0o755)
+		os.WriteFile(filepath.Join(dir, n, "SKILL.md"), []byte("---\ntitle: T-"+n+"\ndescription: d\n---\nbody"), 0o644)
+	}
+	reg, _ := skills.Load(dir)
+	e := newEnvWith(t, llm.Fake{}, agent.Options{Skills: reg})
+	tok := e.register("skiller")
+
+	var list struct {
+		Skills []struct{ Name, Title, Description string }
+	}
+	if code := e.do("GET", "/api/skills", tok, nil, &list); code != 200 || len(list.Skills) != 2 || list.Skills[0].Title != "T-alpha" {
+		t.Fatalf("list skills: %d %+v", code, list)
+	}
+
+	type bot struct {
+		ID     string
+		Skills []string
+	}
+	var bots struct{ Bots []bot }
+	e.do("GET", "/api/bots", tok, nil, &bots)
+	def := bots.Bots[0]
+	if strings.Join(def.Skills, ",") != "alpha,beta" {
+		t.Fatalf("default bot gets every skill: %v", def.Skills)
+	}
+
+	var b bot
+	if code := e.do("PATCH", "/api/bots/"+def.ID, tok, map[string]any{"skills": []string{"beta", "beta"}}, &b); code != 200 || strings.Join(b.Skills, ",") != "beta" {
+		t.Fatalf("patch: %d %v", code, b.Skills)
+	}
+	// Absent key leaves the setting alone.
+	e.do("PATCH", "/api/bots/"+def.ID, tok, map[string]any{"name": "Ice2"}, &b)
+	if strings.Join(b.Skills, ",") != "beta" {
+		t.Fatalf("absent skills should not change: %v", b.Skills)
+	}
+	if code := e.do("PATCH", "/api/bots/"+def.ID, tok, map[string]any{"skills": []string{}}, &b); code != 200 || len(b.Skills) != 0 {
+		t.Fatalf("empty list disables all: %v", b.Skills)
+	}
+	if code := e.do("PATCH", "/api/bots/"+def.ID, tok, map[string]any{"skills": nil}, &b); code != 200 || len(b.Skills) != 2 {
+		t.Fatalf("null resets to all: %v", b.Skills)
+	}
+	var ae apiErr
+	if code := e.do("PATCH", "/api/bots/"+def.ID, tok, map[string]any{"skills": []string{"nope"}}, &ae); code != 400 || ae.Error.Code != "invalid_request" {
+		t.Fatalf("unknown skill: %d %+v", code, ae)
+	}
+	if code := e.do("POST", "/api/bots", tok, map[string]any{"name": "x", "shape": "round", "color": "#112233", "skills": []string{"alpha"}}, &b); code != 201 || strings.Join(b.Skills, ",") != "alpha" {
+		t.Fatalf("create with skills: %d %v", code, b.Skills)
 	}
 }

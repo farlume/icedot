@@ -22,6 +22,7 @@
   "shape": "round",          // 见下方形状列表
   "color": "#111111",        // #RRGGBB
   "instructions": "",        // 系统设定，可为空
+  "skills": ["travel-planner"], // 该 bot 可用的技能名
   "is_default": true,
   "unread": false,           // 有用户尚未看过的 assistant 消息
   "busy": false,             // 正在生成回复
@@ -70,12 +71,24 @@ username：3–32 位 `[a-zA-Z0-9_.-]`；password ≥ 6 位。注册时自动创
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
 | GET | `/api/bots` | – | `{bots: [Bot]}`（默认 bot 在前，其余按最近活跃倒序） |
-| POST | `/api/bots` | `{name, shape, color, instructions?}` | `201 Bot` |
+| POST | `/api/bots` | `{name, shape, color, instructions?, skills?}` | `201 Bot` |
 | GET | `/api/bots/{id}` | – | `Bot` |
-| PATCH | `/api/bots/{id}` | `{name?, shape?, color?, instructions?}` | `Bot` |
+| PATCH | `/api/bots/{id}` | `{name?, shape?, color?, instructions?, skills?}` | `Bot` |
 | DELETE | `/api/bots/{id}` | – | `204`；默认 bot → `409 default_bot` |
 
 name：1–40 字符。
+
+skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；`null`＝启用服务端全部技能（包括以后新增的），这是默认值；不传则不改。未知技能名 → `400 invalid_request`。
+
+## 技能
+
+| 方法 | 路径 | 响应 |
+|---|---|---|
+| GET | `/api/skills` | `{skills: [{name, title, description}]}`（按 name 排序） |
+
+技能放在服务端 `SKILLS_DIR`（默认 `./skills`）下，每个技能一个目录，内含 `SKILL.md`（front matter：`name`、`title`、`description`，正文是给模型的说明），以及可选的模板、脚本等文件。服务启动时加载。
+
+技能只是数据：能力来自技能里的说明和脚本，服务端只提供通用的沙箱执行能力。技能目录在沙箱里只读挂载为 `/skills/<目录名>`，模型按技能说明用 `run_command` 运行其中的脚本（例如 `skills/pdf` 用 Markdown 生成 PDF，`skills/pptx` 用 JSON 生成 PPT）。新增能力只需新增技能目录，不改服务端代码。
 
 ## 会话（每个 bot 只有一个持续会话）
 
@@ -119,6 +132,9 @@ name：1–40 字符。
 - `fetch_url`：抓取网页正文（截断）。
 - `deliver_file`：把成品（文档、代码、表格等文本文件）作为文件交付。
 - `generate_image`：配置了 `IMAGE_MODEL` 时启用。
+- `run_command` / `write_file` / `read_file`：配置了沙箱时启用。每个 bot 有一个持久工作区（容器内 `/workspace`），命令在一次性 Docker 容器里执行：默认无网络、非 root、只读根文件系统、限制 CPU/内存/进程数，单条命令最长 120 秒。删除 bot 时工作区一并删除。
+- `deliver_file`：除 `filename + content` 交付文本外，有沙箱时可用 `path` 交付工作区文件（PDF、DOCX、XLSX、PPTX、ZIP、图片或文本；二进制文件须与扩展名的文件头一致）。
+- `load_skill` / `read_skill_file`：bot 启用了技能时才提供。系统提示里只列出技能的名字和描述，模型判断任务相符时用 `load_skill` 读取完整说明，用 `read_skill_file` 读取技能附带的模板等文件。客户端把 `load_skill` 显示为「使用技能 · 标题」。
 
 ### 交付产物
 
