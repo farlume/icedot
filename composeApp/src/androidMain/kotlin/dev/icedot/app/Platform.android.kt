@@ -44,11 +44,19 @@ actual fun rememberFileActions(): FileActions {
     val context = LocalContext.current
     return remember(context) {
         object : FileActions {
+            override fun play(name: String, mime: String, bytes: ByteArray) {
+                val file = cacheFile(context, name, bytes)
+                context.startActivity(
+                    android.content.Intent(context, VideoActivity::class.java)
+                        .putExtra(VideoActivity.EXTRA_PATH, file.absolutePath)
+                        .putExtra(VideoActivity.EXTRA_MIME, mime)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+
             override fun open(name: String, mime: String, bytes: ByteArray) {
-                val dir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
-                val safe = name.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "file" }
-                val file = java.io.File(dir, safe)
-                file.writeBytes(bytes)
+                val file = cacheFile(context, name, bytes)
+                val safe = file.name
                 val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".icedot.files", file)
                 val type = mime.ifBlank { "application/octet-stream" }
                 val view = android.content.Intent(android.content.Intent.ACTION_VIEW)
@@ -68,4 +76,10 @@ actual fun rememberFileActions(): FileActions {
             }
         }
     }
+}
+
+internal fun cacheFile(context: android.content.Context, name: String, bytes: ByteArray): java.io.File {
+    val dir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
+    val safe = name.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "file" }
+    return java.io.File(dir, safe).apply { writeBytes(bytes) }
 }

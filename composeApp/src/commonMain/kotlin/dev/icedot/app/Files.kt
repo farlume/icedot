@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,10 +18,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
@@ -66,13 +69,15 @@ import kotlinx.coroutines.launch
 fun AttachmentsView(app: AppController, attachments: List<Attachment>, alignEnd: Boolean = false) {
     if (attachments.isEmpty()) return
     val images = attachments.filter { it.isImage }
-    val files = attachments.filterNot { it.isImage }
+    val media = attachments.filter { it.isPlayable }
+    val files = attachments.filterNot { it.isImage || it.isPlayable }
     Column(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (images.isNotEmpty()) ImageStack(app.api, images)
+        media.forEach { MediaCard(app, it) }
         files.forEach { FileCard(app, it) }
     }
 }
@@ -88,6 +93,63 @@ private fun iconFor(a: Attachment): ImageVector = when {
     a.extension in setOf("md", "markdown", "txt", "log") -> Icons.Outlined.Description
     a.isTextLike -> Icons.Outlined.Code
     else -> Icons.AutoMirrored.Outlined.InsertDriveFile
+}
+
+private val Attachment.isPlayable: Boolean get() = mime.startsWith("video/") || mime.startsWith("audio/")
+
+/** 视频/音频：深色卡片 + 播放按钮，点击后下载并在应用内播放（桌面端交给系统播放器）。 */
+@Composable
+fun MediaCard(app: AppController, attachment: Attachment) {
+    val scope = rememberCoroutineScope()
+    val actions = rememberFileActions()
+    var busy by remember { mutableStateOf(false) }
+    val video = attachment.mime.startsWith("video/")
+    val shape = RoundedCornerShape(18.dp)
+    Box(
+        Modifier
+            .widthIn(max = 300.dp)
+            .fillMaxWidth()
+            .aspectRatio(if (video) 16f / 9f else 3.2f)
+            .clip(shape)
+            .background(Color(0xFF16161A))
+            .clickable(enabled = !busy) {
+                busy = true
+                scope.launch {
+                    try {
+                        actions.play(attachment.displayName, attachment.mime, app.api.download(attachment))
+                    } catch (e: ApiException) {
+                        app.report(e)
+                    } catch (e: Exception) {
+                        app.toast = "无法播放：${e.message ?: "未知错误"}"
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+    ) {
+        Box(
+            Modifier.align(Alignment.Center).size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Filled.PlayArrow, "播放", tint = Color.White, modifier = Modifier.size(30.dp))
+            }
+        }
+        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (video) Icons.Outlined.Movie else Icons.Outlined.MusicNote, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                attachment.displayName, color = Color.White, fontSize = 13.sp, maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false),
+            )
+            if (attachment.size > 0) {
+                Spacer(Modifier.width(8.dp))
+                Text(formatBytes(attachment.size), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+            }
+        }
+    }
 }
 
 @Composable

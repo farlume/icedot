@@ -1,5 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <activity
+            android:name="dev.icedot.app.VideoActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.icedot.files"

@@ -21,6 +21,9 @@ interface FileActions {
 
     /** Offer the file to other apps / save it. */
     fun share(name: String, mime: String, bytes: ByteArray) = open(name, mime, bytes)
+
+    /** Play a video or audio file, in the app where the platform allows. */
+    fun play(name: String, mime: String, bytes: ByteArray) = open(name, mime, bytes)
 }
 
 @Composable

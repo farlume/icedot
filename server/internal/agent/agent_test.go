@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"icedot.local/server/internal/files"
 	"icedot.local/server/internal/llm"
@@ -222,5 +223,68 @@ func TestSkillNeedingMissingToolHidden(t *testing.T) {
 	r2, _, bot2 := newRunner(t, llm.Fake{}, Options{Skills: skills.NewLibrary(reg, ""), Video: fakeVideo{&llm.VideoRequest{}}, Sandbox: &fakeSandbox{files: map[string][]byte{}}})
 	if got := skills.Names(r2.usableSkills(bot2, bot2.EnabledSkills)); len(got) != 2 {
 		t.Fatalf("with video: %v", got)
+	}
+}
+
+// History written by two overlapping processes (a restart) can put a user
+// message between a call and its result; the model must still get each call
+// immediately followed by its own result.
+func TestHistoryInterleavedToolResults(t *testing.T) {
+	r, st, bot := newRunner(t, llm.Fake{}, Options{})
+	ctx := context.Background()
+	add := func(m *store.Message) { m.BotID = bot.ID; m.Status = store.StatusComplete; st.InsertMessage(ctx, m) }
+	add(&store.Message{Role: "user", Text: "做视频"})
+	add(&store.Message{Role: "assistant", ToolCalls: []store.ToolCall{{ID: "a", Name: "run_command", Arguments: "{}"}}})
+	add(&store.Message{Role: "user", Text: "继续"})
+	add(&store.Message{Role: "assistant", ToolCalls: []store.ToolCall{{ID: "b", Name: "run_command", Arguments: "{}"}}})
+	add(&store.Message{Role: "tool", ToolCallID: "a", Text: "A 的结果"})
+	add(&store.Message{Role: "tool", ToolCallID: "b", Text: "B 的结果"})
+	add(&store.Message{Role: "tool", ToolCallID: "zzz", Text: "孤儿结果"})
+	msgs, _ := r.buildContext(ctx, bot)
+	var got []string
+	for _, m := range msgs[1:] {
+		got = append(got, string(m.Role)+":"+m.ToolCallID+m.Content)
+	}
+	want := []string{"user:做视频", "assistant:", "tool:aA 的结果", "user:继续", "assistant:", "tool:bB 的结果"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got  %v\nwant %v", got, want)
+	}
+}
+
+// Shutdown interrupts a running turn instead of letting it run on.
+func TestShutdownInterruptsTurns(t *testing.T) {
+	sb := &blockingSandbox{fakeSandbox{files: map[string][]byte{}}}
+	r, st, bot := newRunner(t, loopProvider{}, Options{Sandbox: sb})
+	ch, _, err := r.Send(context.Background(), bot.UserID, bot, "跑一下", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := make(chan string, 1)
+	go func() {
+		code := ""
+		for ev := range ch {
+			if ev.Name == "tool_start" {
+				go r.Shutdown(5 * time.Second)
+			}
+			if ev.Name == "error" {
+				code, _ = ev.Data.(map[string]any)["code"].(string)
+			}
+		}
+		codes <- code
+	}()
+	select {
+	case code := <-codes:
+		if code != "shutdown" {
+			t.Fatalf("error code %q", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("turn did not stop")
+	}
+	r.Wait()
+	msgs, _, _ := st.Messages(context.Background(), bot.ID, "", 50)
+	for _, m := range msgs {
+		if m.Status == store.StatusStreaming {
+			t.Fatalf("left streaming: %+v", m)
+		}
 	}
 }

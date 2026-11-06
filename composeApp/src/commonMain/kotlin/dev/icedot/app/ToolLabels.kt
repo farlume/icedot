@@ -17,6 +17,7 @@ fun toolLabel(app: AppController, name: String?, arguments: String?, running: Bo
         "get_current_time" -> "查看时间" to null
         "remember" -> "记住" to arg("content")
         "forget" -> "删除记忆" to null
+        "web_search" -> "搜索网页" to arg("query")
         "fetch_url" -> "浏览网页" to arg("url")?.substringAfter("://")?.substringBefore('/')
         "generate_image" -> "生成图片" to null
         "generate_video" -> "生成视频" to (arg("duration")?.let { "$it 秒" } ?: "5 秒")

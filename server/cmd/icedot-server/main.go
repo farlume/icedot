@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"icedot.local/server/internal/sandbox"
 	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
+	"icedot.local/server/internal/websearch"
 )
 
 func main() {
@@ -34,6 +36,11 @@ func run(log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return err
 	}
+	unlock, err := lockDataDir(cfg.DataDir, 60*time.Second, log)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	st, err := store.Open(filepath.Join(cfg.DataDir, "icedot.db"))
 	if err != nil {
 		return err
@@ -67,6 +74,9 @@ func run(log *slog.Logger) error {
 	userSkills := filepath.Join(cfg.DataDir, "skills")
 	opts := agent.Options{ContextTokens: cfg.ContextTokens, MaxSteps: cfg.MaxSteps, TurnTimeout: cfg.TurnTimeout,
 		Skills: skills.NewLibrary(reg, userSkills)}
+	if cfg.Search == "bing" {
+		opts.Search = websearch.NewBing()
+	}
 	if cfg.VideoModel != "" && cfg.VideoAPIKey != "" {
 		log.Info("video model", "base_url", cfg.VideoBaseURL, "model", cfg.VideoModel)
 		opts.Video = llm.NewArkVideo(cfg.VideoBaseURL, cfg.VideoAPIKey, cfg.VideoModel)
@@ -107,9 +117,42 @@ func run(log *slog.Logger) error {
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
-	sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Stop turns first: their SSE streams would otherwise hold Shutdown open,
+	// and a turn left running would write history while the next process
+	// already serves the same bots.
+	runner.Shutdown(10 * time.Second)
+	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(sctx)
-	runner.Wait()
 	return nil
+}
+
+// lockDataDir makes sure only one server uses a data directory: a process
+// still finishing its shutdown must be gone before this one marks unfinished
+// replies as failed and starts taking messages.
+func lockDataDir(dir string, wait time.Duration, log *slog.Logger) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(wait)
+	for logged := false; ; {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, fmt.Errorf("lock %s: %w", dir, err)
+		}
+		if time.Now().After(deadline) {
+			f.Close()
+			return nil, fmt.Errorf("另一个 icedot-server 正在使用 %s", dir)
+		}
+		if !logged {
+			log.Info("waiting for the previous server to exit", "dir", dir)
+			logged = true
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }

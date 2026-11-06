@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"icedot.local/server/internal/store"
+	"icedot.local/server/internal/websearch"
 )
 
 // ToolResult is what a tool hands back to the loop.
@@ -91,6 +92,30 @@ func (r *Runner) tools(bot *store.Bot) []tool {
 				return ToolResult{Text: text}, nil
 			},
 		},
+	}
+	if r.opts.Search != nil {
+		ts = append(ts, tool{
+			name:        "web_search",
+			description: "搜索网页，返回标题、链接和摘要。用于新闻、近况、价格、版本号、你不确定的事实等。关键词要简短具体；查英文资料用英文关键词。需要细节时再用 fetch_url 打开结果链接。一般问题搜 1～3 次、读 2～3 个网页就够了，信息够回答就停；不要用 run_command 抓网页或搜索。",
+			params:      `{"type":"object","properties":{"query":{"type":"string","description":"搜索关键词"},"recency":{"type":"string","enum":["day","week","month"],"description":"只看最近一天/一周/一个月的结果，查新闻时用"},"count":{"type":"integer","minimum":1,"maximum":10,"description":"结果条数，默认 8"}},"required":["query"]}`,
+			run: func(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error) {
+				var a struct {
+					Query, Recency string
+					Count          int
+				}
+				if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.Query) == "" {
+					return ToolResult{}, errors.New("query 不能为空")
+				}
+				if a.Count <= 0 || a.Count > 10 {
+					a.Count = 8
+				}
+				res, err := r.opts.Search.Search(ctx, strings.TrimSpace(a.Query), a.Count, a.Recency)
+				if err != nil {
+					return ToolResult{}, err
+				}
+				return ToolResult{Text: websearch.Format(a.Query, res)}, nil
+			},
+		})
 	}
 	ts = append(ts, r.skillTools()...)
 	if r.images != nil {

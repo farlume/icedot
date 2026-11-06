@@ -16,9 +16,13 @@ import (
 	"icedot.local/server/internal/llm"
 	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
+	"icedot.local/server/internal/websearch"
 )
 
 var ErrBusy = errors.New("bot is busy")
+
+// ErrShutdown interrupts turns when the server exits.
+var ErrShutdown = errors.New("服务重启，这次回复被中断")
 
 // Event is one SSE event of a turn (see docs/api.md).
 type Event struct {
@@ -36,6 +40,8 @@ type Options struct {
 	Sandbox Sandbox
 	// Video, when set, enables the generate_video tool.
 	Video llm.VideoGenerator
+	// Search, when set, enables the web_search tool.
+	Search websearch.Searcher
 }
 
 type Runner struct {
@@ -82,11 +88,12 @@ func (r *Runner) Skills() *skills.Library { return r.opts.Skills }
 // turn fans events out to any number of subscribers and keeps a replay log,
 // so a client that reconnects mid-turn can still catch up.
 type turn struct {
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	events []Event
-	subs   map[chan Event]struct{}
-	done   bool
+	cancel   context.CancelFunc // the user pressed stop
+	shutdown context.CancelFunc // the server is exiting
+	mu       sync.Mutex
+	events   []Event
+	subs     map[chan Event]struct{}
+	done     bool
 }
 
 func (t *turn) emit(e Event) {
@@ -169,6 +176,25 @@ func (r *Runner) Stop(botID string) {
 // Wait blocks until every running turn has finished (for shutdown).
 func (r *Runner) Wait() { r.wg.Wait() }
 
+// Shutdown interrupts every running turn (recording it as interrupted, so the
+// history stays well-formed) and waits up to timeout for them to finish. Turns
+// must not outlive the process: a new server may already be taking messages
+// for the same bots.
+func (r *Runner) Shutdown(timeout time.Duration) {
+	r.mu.Lock()
+	for _, t := range r.turns {
+		t.shutdown()
+	}
+	r.mu.Unlock()
+	done := make(chan struct{})
+	go func() { r.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		r.log.Warn("turns still running at shutdown")
+	}
+}
+
 // Send stores the user's message and starts a turn in the background. The turn
 // is detached from the caller's context: a client disconnecting does not stop
 // the reply. The returned channel streams the turn's events.
@@ -183,7 +209,8 @@ func (r *Runner) Send(ctx context.Context, userID string, bot *store.Bot, text s
 	}
 
 	tctx, cancel := context.WithTimeout(context.Background(), r.opts.TurnTimeout)
-	t := &turn{cancel: cancel, subs: map[chan Event]struct{}{}}
+	tctx, cause := context.WithCancelCause(tctx)
+	t := &turn{cancel: cancel, shutdown: func() { cause(ErrShutdown) }, subs: map[chan Event]struct{}{}}
 	r.mu.Lock()
 	if _, busy := r.turns[bot.ID]; busy {
 		r.mu.Unlock()
@@ -212,6 +239,8 @@ func (r *Runner) Send(ctx context.Context, userID string, bot *store.Bot, text s
 		if err := r.run(tctx, t, userID, bot); err != nil {
 			code, msg := "internal", publicError(err)
 			switch {
+			case errors.Is(context.Cause(tctx), ErrShutdown):
+				code, msg = "shutdown", ErrShutdown.Error()
 			case errors.Is(err, context.Canceled):
 				code = "cancelled"
 			case errors.Is(err, context.DeadlineExceeded):
@@ -402,6 +431,8 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 // interruptedStatus tells a turn timeout apart from the user pressing stop.
 func interruptedStatus(ctx context.Context, otherwise string) string {
 	switch {
+	case errors.Is(context.Cause(ctx), ErrShutdown):
+		return store.StatusError
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return store.StatusTimeout
 	case ctx.Err() != nil:
@@ -438,7 +469,7 @@ func (r *Runner) saveFinal(t *turn, m *store.Message) error {
 const basePrompt = `你是 icedot 里的一个 bot。你和用户之间只有一个长期持续的会话：没有"新对话"，之前聊过的内容都属于同一段关系。
 - 用用户使用的语言回复，简洁自然。
 - 遇到值得长期记住的信息（用户偏好、身份事实、约定、未完成事项）时调用 remember；信息过时时调用 forget。
-- 需要实时信息时用工具，不要编造。
+- 需要实时信息时用工具，不要编造。问到新闻、近况、价格、版本、你不确定的事实时，先 web_search（有这个工具时），再用 fetch_url 读最相关的原文核实；回答里附上来源链接。今天的日期用 get_current_time 确认。
 - 任务产出成品（文档、报告、代码、表格等）时，用 deliver_file 把成品作为文件交付；全部完成后，用一两句话说明交付了什么。`
 
 // buildContext assembles system prompt + summary + recent history.
@@ -503,10 +534,18 @@ func (r *Runner) historyMessages(userID string, hist []*store.Message) []llm.Mes
 			}
 		}
 	}
-	results := map[string]bool{}
+	// Tool results are emitted right after the call that asked for them,
+	// wherever they ended up in storage: the API rejects a call that is not
+	// immediately followed by its results (history can interleave when two
+	// server processes briefly overlapped during a restart).
+	results := map[string]llm.Message{}
 	for _, m := range hist {
 		if m.Role == "tool" {
-			results[m.ToolCallID] = true
+			txt := m.Text
+			if len(m.Attachments) > 0 {
+				txt += fmt.Sprintf("\n（附带 %d 张图片，已展示给用户）", len(m.Attachments))
+			}
+			results[m.ToolCallID] = llm.Message{Role: llm.Tool, ToolCallID: m.ToolCallID, Content: txt}
 		}
 	}
 	var out []llm.Message
@@ -539,26 +578,23 @@ func (r *Runner) historyMessages(userID string, hist []*store.Message) []llm.Mes
 			if i > lastUser {
 				lm.Reasoning = m.Reasoning
 			}
-			var pending []string
 			for _, tc := range m.ToolCalls {
 				lm.ToolCalls = append(lm.ToolCalls, llm.ToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
-				if !results[tc.ID] {
-					pending = append(pending, tc.ID)
-				}
 			}
 			if lm.Content == "" && len(lm.ToolCalls) == 0 {
 				continue
 			}
 			out = append(out, lm)
-			for _, id := range pending {
-				out = append(out, llm.Message{Role: llm.Tool, ToolCallID: id, Content: "（工具调用被中断，没有结果）"})
+			for _, tc := range m.ToolCalls {
+				res, ok := results[tc.ID]
+				if !ok {
+					res = llm.Message{Role: llm.Tool, ToolCallID: tc.ID, Content: "（工具调用被中断，没有结果）"}
+				}
+				delete(results, tc.ID) // each result is used once
+				out = append(out, res)
 			}
 		case "tool":
-			txt := m.Text
-			if len(m.Attachments) > 0 {
-				txt += fmt.Sprintf("\n（附带 %d 张图片，已展示给用户）", len(m.Attachments))
-			}
-			out = append(out, llm.Message{Role: llm.Tool, ToolCallID: m.ToolCallID, Content: txt})
+			// Emitted with its call above; results without a call are dropped.
 		}
 	}
 	return out
