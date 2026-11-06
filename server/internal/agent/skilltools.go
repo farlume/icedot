@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"icedot.local/server/internal/ids"
 	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
 )
@@ -30,10 +33,10 @@ func (r *Runner) enabledSkill(ctx context.Context, env toolEnv, name string) (*s
 	return nil, fmt.Errorf("没有名为 %q 的可用技能（可用：%s）", name, strings.Join(skills.Names(list), ", "))
 }
 
-const installHelp = `安装一个 Agent Skills 规范的技能（文件夹里有 SKILL.md），装好后这位用户的所有 bot 都能用。只在用户明确要求安装、添加或创建技能时调用。
-两种来源（二选一）：
-- github：GitHub 上的技能，如 "anthropics/skills"、"owner/repo/skills/xxx" 或 https://github.com/owner/repo/tree/main/路径；仓库里有多个技能时用 skill 指定名字。
-- path：你在工作区里写好的技能目录，如 "my-skills/xxx"。自己写技能时：建目录 <name>/，写 <name>/SKILL.md，开头是 YAML front matter（name 与目录同名，只用小写字母、数字和单个连字符；description 写清做什么、什么时候用，不超过 1024 字；可选 metadata.title 作为中文显示名），正文写步骤；脚本放 scripts/，参考资料放 references/，模板放 assets/，正文里用相对路径（如 scripts/run.py）引用它们，不要写 /workspace、/skills、/user-skills 这类绝对路径——安装后的位置由 load_skill 告诉你。`
+const installHelp = `把一个 Agent Skills 规范的技能（文件夹里有 SKILL.md）提交给用户确认安装；用户在界面上点「安装」后才生效，之后这位用户的所有 bot 都能用。只在用户明确要求安装、添加或创建技能时调用。
+path 是工作区里的目录：
+- 别人的技能：先用 run_command 下载到工作区（如 git clone --depth 1 https://github.com/owner/repo tmp/repo，或 curl 下载压缩包解压），再把技能所在目录（或整个仓库目录，配合 skill 参数指定名字）交给本工具。
+- 自己写技能：建目录 <name>/，写 <name>/SKILL.md，开头是 YAML front matter（name 与目录同名，只用小写字母、数字和单个连字符；description 写清做什么、什么时候用，不超过 1024 字；可选 metadata.title 作为中文显示名），正文写步骤；脚本放 scripts/，参考资料放 references/，模板放 assets/，正文里用相对路径（如 scripts/run.py）引用，不要写 /workspace、/skills、/user-skills 这类绝对路径。先自测脚本再提交。`
 
 func (r *Runner) skillTools() []tool {
 	ts := []tool{
@@ -92,7 +95,7 @@ func (r *Runner) skillTools() []tool {
 		tool{
 			name:        "install_skill",
 			description: installHelp,
-			params:      `{"type":"object","properties":{"github":{"type":"string","description":"GitHub 仓库或目录地址"},"path":{"type":"string","description":"工作区里的技能目录"},"skill":{"type":"string","description":"仓库里有多个技能时，要安装的那个的名字"}}}`,
+			params:      `{"type":"object","properties":{"path":{"type":"string","description":"工作区里的技能目录（或包含多个技能的仓库目录）"},"skill":{"type":"string","description":"目录里有多个技能时，要安装的那个的名字"}},"required":["path"]}`,
 			run:         r.installSkill,
 		},
 		tool{
@@ -115,74 +118,120 @@ func (r *Runner) skillTools() []tool {
 }
 
 func (r *Runner) installSkill(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error) {
-	var a struct{ GitHub, Path, Skill string }
+	var a struct{ Path, Skill string }
 	if err := json.Unmarshal(args, &a); err != nil {
 		return ToolResult{}, err
 	}
-	a.GitHub, a.Path, a.Skill = strings.TrimSpace(a.GitHub), strings.TrimSpace(a.Path), strings.TrimSpace(a.Skill)
-	var src, from string
-	switch {
-	case a.GitHub != "" && a.Path != "":
-		return ToolResult{}, errors.New("github 和 path 只能填一个")
-	case a.GitHub != "":
-		g, err := skills.ParseGitHub(a.GitHub)
-		if err != nil {
-			return ToolResult{}, err
-		}
-		tmp, err := os.MkdirTemp("", "icedot-skill-")
-		if err != nil {
-			return ToolResult{}, err
-		}
-		defer os.RemoveAll(tmp)
-		root, err := g.Fetch(ctx, nil, tmp)
-		if err != nil {
-			return ToolResult{}, err
-		}
-		if src, err = skills.Pick(root, a.Skill); err != nil {
-			return ToolResult{}, err
-		}
-		from = "GitHub " + g.String()
-	case a.Path != "":
-		hp, ok := r.opts.Sandbox.(interface {
-			HostPath(botID, rel string) (string, error)
-		})
-		if !ok {
-			return ToolResult{}, errors.New("没有工作区，只能从 GitHub 安装")
-		}
-		dir, err := hp.HostPath(env.bot.ID, a.Path)
-		if err != nil {
-			return ToolResult{}, err
-		}
-		if src, err = skills.Pick(dir, a.Skill); err != nil {
-			return ToolResult{}, err
-		}
-		from = "工作区 " + a.Path
-	default:
-		return ToolResult{}, errors.New("请提供 github 或 path")
+	a.Path, a.Skill = strings.TrimSpace(a.Path), strings.TrimSpace(a.Skill)
+	if a.Path == "" {
+		return ToolResult{}, errors.New("请提供工作区里的技能目录 path")
 	}
-
-	s, err := r.opts.Skills.Install(env.bot.UserID, src)
+	hp, ok := r.opts.Sandbox.(interface {
+		HostPath(botID, rel string) (string, error)
+	})
+	if !ok {
+		return ToolResult{}, errors.New("没有工作区，无法安装技能")
+	}
+	dir, err := hp.HostPath(env.bot.ID, a.Path)
 	if err != nil {
 		return ToolResult{}, err
 	}
-	// A bot with an explicit skill list gets the new skill switched on.
-	if fresh, err := r.store.Bot(ctx, env.bot.UserID, env.bot.ID); err == nil && fresh.EnabledSkills != nil && !slices.Contains(*fresh.EnabledSkills, s.Name) {
-		list := append(slices.Clone(*fresh.EnabledSkills), s.Name)
-		r.store.UpdateBot(ctx, env.bot.UserID, env.bot.ID, store.BotPatch{Skills: &list})
+	src, err := skills.Pick(dir, a.Skill)
+	if err != nil {
+		return ToolResult{}, err
 	}
-	text := fmt.Sprintf("已安装技能 %s（%s），来源：%s。\n描述：%s\n", s.Name, s.Title, from, s.Description)
-	if r.opts.Sandbox != nil {
-		text += "安装位置（容器内，只读）：" + s.Root() + "\n"
+	id := ids.New("ap")
+	st, err := r.opts.Skills.Stage(env.bot.UserID, id, src)
+	if err != nil {
+		return ToolResult{}, err
 	}
-	text += "现在就可以用 load_skill 加载它。"
+	s := st.Skill
+	rel := strings.TrimPrefix(strings.TrimPrefix(src, dir), string(os.PathSeparator))
+	from := "工作区 " + strings.TrimSuffix(a.Path, "/")
+	if rel != "" {
+		from += "/" + filepath.ToSlash(rel)
+	}
+	// The workspace root: dir minus the relative path the bot gave.
+	wsRoot := strings.TrimSuffix(dir, filepath.FromSlash(strings.Trim(path.Clean("/"+strings.TrimPrefix(a.Path, "/workspace")), "/")))
+	if origin := gitOrigin(src, strings.TrimSuffix(wsRoot, string(os.PathSeparator))); origin != "" {
+		from = origin
+	}
+	text := fmt.Sprintf("已把技能 %s（%s）提交给用户确认。用户在界面上点「安装」后才会生效；不要重复提交，请告诉用户在上方确认。", s.Name, s.Title)
 	for _, abs := range []string{"/workspace/", "/user-skills/", "/skills/"} {
 		if strings.Contains(s.Body, abs) {
-			text += "\n注意：SKILL.md 正文里写了 " + abs + " 开头的绝对路径，换个环境就会失效；建议改成相对技能目录的路径（如 scripts/xxx.py）后重新安装。"
+			text += "\n注意：SKILL.md 正文里写了 " + abs + " 开头的绝对路径，换个环境就会失效；建议改成相对技能目录的路径（如 scripts/xxx.py）后重新提交。"
 			break
 		}
 	}
-	if s.Compatibility != "" {
-		text += "\n运行要求：" + s.Compatibility + "（如果和你的环境不符，告诉用户哪些部分可能用不了）"
+	return ToolResult{Text: text, Approval: &store.Approval{
+		ID: id, Kind: "install_skill", Status: store.ApprovalPending,
+		Skill: &store.SkillInfo{
+			Name: s.Name, Title: s.Title, Description: s.Description,
+			Compatibility: s.Compatibility, License: s.License,
+			From: from, Files: append([]string{"SKILL.md"}, s.Files...), Replaces: st.Replaces,
+		},
+	}}, nil
+}
+
+// gitOrigin returns the remote URL when src sits in a git checkout at or
+// below top (for showing the user where a skill came from).
+func gitOrigin(src, top string) string {
+	for d := src; strings.HasPrefix(d, top); d = filepath.Dir(d) {
+		if b, err := os.ReadFile(filepath.Join(d, ".git", "config")); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && strings.TrimSpace(k) == "url" {
+					return strings.TrimSpace(v)
+				}
+			}
+			return ""
+		}
+		if d == top {
+			break
+		}
 	}
-	return ToolResult{Text: text}, nil
+	return ""
+}
+
+// ErrApprovalDone is returned when an approval was already decided.
+var ErrApprovalDone = errors.New("这项请求已经处理过了")
+
+// ResolveApproval applies the user's decision on a pending approval and
+// returns the updated tool message.
+func (r *Runner) ResolveApproval(ctx context.Context, userID, id string, approve bool) (*store.Message, error) {
+	m, err := r.store.MessageByApproval(ctx, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	ap := m.Approval
+	if ap.Status != store.ApprovalPending {
+		return m, ErrApprovalDone
+	}
+	name := ""
+	if ap.Skill != nil {
+		name = ap.Skill.Name
+	}
+	switch {
+	case !approve:
+		r.opts.Skills.Discard(userID, id)
+		ap.Status = store.ApprovalRejected
+		m.Text = "用户拒绝安装技能 " + name + "。"
+	default:
+		s, err := r.opts.Skills.Commit(userID, id)
+		if err != nil {
+			ap.Status, ap.Error = store.ApprovalFailed, err.Error()
+			m.Text = "技能 " + name + " 安装失败：" + err.Error()
+			break
+		}
+		ap.Status = store.ApprovalApproved
+		m.Text = fmt.Sprintf("用户已确认，技能 %s（%s）已安装，可以用 load_skill 使用。", s.Name, s.Title)
+		// A bot with an explicit skill list gets the new skill switched on.
+		if b, err := r.store.Bot(ctx, userID, m.BotID); err == nil && b.EnabledSkills != nil && !slices.Contains(*b.EnabledSkills, s.Name) {
+			list := append(slices.Clone(*b.EnabledSkills), s.Name)
+			r.store.UpdateBot(ctx, userID, b.ID, store.BotPatch{Skills: &list})
+		}
+	}
+	if err := r.store.UpdateMessage(ctx, m); err != nil {
+		return nil, err
+	}
+	return m, nil
 }

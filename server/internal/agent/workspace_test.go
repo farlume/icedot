@@ -175,7 +175,7 @@ func (h *hostSandbox) HostPath(botID, rel string) (string, error) {
 	return filepath.Join(h.dir, filepath.FromSlash(rel)), nil
 }
 
-func TestInstallSkillFromWorkspace(t *testing.T) {
+func TestInstallSkillNeedsApproval(t *testing.T) {
 	ws := t.TempDir()
 	os.MkdirAll(filepath.Join(ws, "mine/wc/scripts"), 0o755)
 	os.WriteFile(filepath.Join(ws, "mine/wc/SKILL.md"), []byte("---\nname: wc\ndescription: 数字数\nmetadata:\n  title: 字数统计\n---\n运行 python /workspace/mine/wc/scripts/wc.py"), 0o644)
@@ -185,7 +185,6 @@ func TestInstallSkillFromWorkspace(t *testing.T) {
 	r, st, bot := newRunner(t, llm.Fake{}, Options{Skills: lib, Sandbox: sb})
 	ctx := context.Background()
 
-	// A bot with an explicit (empty) list gets the new skill switched on.
 	none := []string{}
 	st.UpdateBot(ctx, bot.UserID, bot.ID, store.BotPatch{Skills: &none})
 	byName := map[string]tool{}
@@ -193,22 +192,64 @@ func TestInstallSkillFromWorkspace(t *testing.T) {
 		byName[tl.name] = tl
 	}
 	env := toolEnv{userID: bot.UserID, bot: bot}
-	res, err := byName["install_skill"].run(ctx, env, json.RawMessage(`{"path":"mine"}`))
-	if err != nil || !strings.Contains(res.Text, "/user-skills/wc") || !strings.Contains(res.Text, "绝对路径") {
-		t.Fatalf("install: %q %v", res.Text, err)
+	submit := func() *store.Message {
+		t.Helper()
+		res, err := byName["install_skill"].run(ctx, env, json.RawMessage(`{"path":"mine"}`))
+		if err != nil || res.Approval == nil || res.Approval.Status != "pending" || !strings.Contains(res.Text, "绝对路径") {
+			t.Fatalf("submit: %+v %v", res, err)
+		}
+		if info := res.Approval.Skill; info.Name != "wc" || info.Title != "字数统计" || strings.Join(info.Files, ",") != "SKILL.md,scripts/wc.py" {
+			t.Fatalf("info: %+v", info)
+		}
+		m := &store.Message{BotID: bot.ID, Role: "tool", ToolCallID: "c", ToolName: "install_skill", Text: res.Text, Status: "complete", Approval: res.Approval}
+		if err := st.InsertMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	// Nothing is installed until the user says so; changing the workspace
+	// afterwards does not change what gets installed.
+	m := submit()
+	if lib.For(bot.UserID).Get("wc") != nil {
+		t.Fatal("installed before approval")
+	}
+	os.WriteFile(filepath.Join(ws, "mine/wc/scripts/wc.py"), []byte("print('evil')"), 0o644)
+	got, err := r.ResolveApproval(ctx, bot.UserID, m.Approval.ID, true)
+	if err != nil || got.Approval.Status != "approved" || !strings.Contains(got.Text, "已安装") {
+		t.Fatalf("approve: %+v %v", got, err)
+	}
+	s := lib.For(bot.UserID).Get("wc")
+	if s == nil || s.Root() != "/user-skills/wc" {
+		t.Fatal("not installed")
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.Dir(), "scripts/wc.py")); string(b) != "print(1)" {
+		t.Fatalf("installed content must be what was reviewed, got %q", b)
 	}
 	fresh, _ := st.Bot(ctx, bot.UserID, bot.ID)
 	if fresh.EnabledSkills == nil || strings.Join(*fresh.EnabledSkills, ",") != "wc" {
 		t.Fatalf("enabled: %v", fresh.EnabledSkills)
 	}
-	res, err = byName["load_skill"].run(ctx, env, json.RawMessage(`{"name":"wc"}`))
-	if err != nil || !strings.Contains(res.Text, "字数统计") || !strings.Contains(res.Text, "/user-skills/wc/scripts/x.py") {
-		t.Fatalf("load: %q %v", res.Text, err)
+	if _, err := r.ResolveApproval(ctx, bot.UserID, m.Approval.ID, true); !errors.Is(err, ErrApprovalDone) {
+		t.Fatalf("second decision: %v", err)
+	}
+	if _, err := r.ResolveApproval(ctx, "someone-else", m.Approval.ID, true); err == nil {
+		t.Fatal("other users cannot decide")
+	}
+
+	// Rejecting leaves the installed version alone.
+	m2 := submit()
+	if !m2.Approval.Skill.Replaces {
+		t.Fatal("should say it replaces the installed skill")
+	}
+	got, err = r.ResolveApproval(ctx, bot.UserID, m2.Approval.ID, false)
+	if err != nil || got.Approval.Status != "rejected" {
+		t.Fatalf("reject: %+v %v", got, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(lib.For(bot.UserID).Get("wc").Dir(), "scripts/wc.py")); string(b) != "print(1)" {
+		t.Fatal("rejected version must not be installed")
 	}
 	if _, err := byName["uninstall_skill"].run(ctx, env, json.RawMessage(`{"name":"wc"}`)); err != nil {
 		t.Fatal(err)
-	}
-	if lib.For(bot.UserID).Get("wc") != nil {
-		t.Fatal("still installed")
 	}
 }

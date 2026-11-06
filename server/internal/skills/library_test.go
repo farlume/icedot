@@ -1,9 +1,6 @@
 package skills
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,57 +83,5 @@ func TestPick(t *testing.T) {
 	}
 	if d, err := Pick(filepath.Join(root, "skills/a"), ""); err != nil || filepath.Base(d) != "a" {
 		t.Fatalf("single: %s %v", d, err)
-	}
-}
-
-func TestParseGitHub(t *testing.T) {
-	cases := map[string]GitHubSource{
-		"anthropics/skills":                             {Owner: "anthropics", Repo: "skills"},
-		"anthropics/skills/skills/pdf":                  {Owner: "anthropics", Repo: "skills", Path: "skills/pdf"},
-		"https://github.com/o/r/tree/main/a/b":          {Owner: "o", Repo: "r", Ref: "main", Path: "a/b"},
-		"https://github.com/o/r/blob/v1/x/SKILL.md":     {Owner: "o", Repo: "r", Ref: "v1", Path: "x"},
-		"github.com/o/r.git":                            {Owner: "o", Repo: "r"},
-		"https://github.com/o/r/tree/main/../../../etc": {Owner: "o", Repo: "r", Ref: "main", Path: "etc"},
-	}
-	for in, want := range cases {
-		got, err := ParseGitHub(in)
-		if err != nil || got != want {
-			t.Errorf("%s: %+v %v", in, got, err)
-		}
-	}
-	if _, err := ParseGitHub("not a repo"); err == nil {
-		t.Error("garbage should fail")
-	}
-}
-
-func TestExtractRefusesTraversalAndLinks(t *testing.T) {
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	add := func(h *tar.Header, body string) {
-		h.Size = int64(len(body))
-		tw.WriteHeader(h)
-		tw.Write([]byte(body))
-	}
-	add(&tar.Header{Name: "repo-main/ok.txt", Mode: 0o644, Typeflag: tar.TypeReg}, "ok")
-	add(&tar.Header{Name: "../../escape.txt", Mode: 0o644, Typeflag: tar.TypeReg}, "bad")
-	tw.WriteHeader(&tar.Header{Name: "repo-main/link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"})
-	tw.Close()
-	gz.Close()
-
-	parent := t.TempDir()
-	dir := filepath.Join(parent, "x")
-	os.Mkdir(dir, 0o755)
-	if err := extractTarGz(&buf, dir); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "repo-main/ok.txt")); string(b) != "ok" {
-		t.Fatal("regular file missing")
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "repo-main/link")); err == nil {
-		t.Fatal("symlink extracted")
-	}
-	if _, err := os.Stat(filepath.Join(parent, "escape.txt")); err == nil {
-		t.Fatal("path escaped")
 	}
 }

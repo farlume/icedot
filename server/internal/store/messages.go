@@ -48,16 +48,49 @@ type Message struct {
 	CreatedAt   time.Time    `json:"created_at"`
 	// DurationMs is how long the model call (assistant) or the tool run (tool) took.
 	DurationMs int64 `json:"duration_ms,omitempty"`
+	// Approval, on a tool message, is an action waiting for the user's OK.
+	Approval *Approval `json:"approval,omitempty"`
 
 	Reasoning string `json:"-"`
 }
 
-const msgCols = `id,bot_id,role,text,reasoning,attachments,tool_calls,tool_call_id,tool_name,status,created_at,duration_ms`
+const msgCols = `id,bot_id,role,text,reasoning,attachments,tool_calls,tool_call_id,tool_name,status,created_at,duration_ms,approval`
+
+// Approval states.
+const (
+	ApprovalPending  = "pending"
+	ApprovalApproved = "approved"
+	ApprovalRejected = "rejected"
+	ApprovalFailed   = "failed"
+)
+
+// Approval is something a bot asked to do that only the user can allow
+// (today: installing a skill).
+type Approval struct {
+	ID     string     `json:"id"`
+	Kind   string     `json:"kind"` // "install_skill"
+	Status string     `json:"status"`
+	Skill  *SkillInfo `json:"skill,omitempty"`
+	Error  string     `json:"error,omitempty"`
+}
+
+// SkillInfo describes a skill waiting to be installed.
+type SkillInfo struct {
+	Name          string   `json:"name"`
+	Title         string   `json:"title"`
+	Description   string   `json:"description"`
+	Compatibility string   `json:"compatibility,omitempty"`
+	License       string   `json:"license,omitempty"`
+	From          string   `json:"from"`
+	Files         []string `json:"files"`
+	Replaces      bool     `json:"replaces"` // an installed skill of this name will be replaced
+}
 
 func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	var m Message
 	var att, calls, ts string
-	if err := sc.Scan(&m.ID, &m.BotID, &m.Role, &m.Text, &m.Reasoning, &att, &calls, &m.ToolCallID, &m.ToolName, &m.Status, &ts, &m.DurationMs); err != nil {
+	var approval sql.NullString
+	if err := sc.Scan(&m.ID, &m.BotID, &m.Role, &m.Text, &m.Reasoning, &att, &calls, &m.ToolCallID, &m.ToolName, &m.Status, &ts, &m.DurationMs, &approval); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -65,6 +98,9 @@ func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	}
 	_ = json.Unmarshal([]byte(att), &m.Attachments)
 	_ = json.Unmarshal([]byte(calls), &m.ToolCalls)
+	if approval.Valid && approval.String != "" {
+		_ = json.Unmarshal([]byte(approval.String), &m.Approval)
+	}
 	if m.Attachments == nil {
 		m.Attachments = []Attachment{}
 	}
@@ -108,8 +144,8 @@ func (s *Store) InsertMessage(ctx context.Context, m *Message) error {
 	if m.ToolCalls == nil {
 		m.ToolCalls = []ToolCall{}
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO messages(`+msgCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		m.ID, m.BotID, m.Role, m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.ToolCallID, m.ToolName, m.Status, ts, m.DurationMs)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO messages(`+msgCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.ID, m.BotID, m.Role, m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.ToolCallID, m.ToolName, m.Status, ts, m.DurationMs, approvalJSON(m.Approval))
 	if err != nil {
 		return err
 	}
@@ -118,8 +154,8 @@ func (s *Store) InsertMessage(ctx context.Context, m *Message) error {
 
 // UpdateMessage rewrites the mutable fields of an existing message.
 func (s *Store) UpdateMessage(ctx context.Context, m *Message) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE messages SET text=?, reasoning=?, attachments=?, tool_calls=?, status=?, duration_ms=? WHERE id=?`,
-		m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.Status, m.DurationMs, m.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE messages SET text=?, reasoning=?, attachments=?, tool_calls=?, status=?, duration_ms=?, approval=? WHERE id=?`,
+		m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.Status, m.DurationMs, approvalJSON(m.Approval), m.ID)
 	if err != nil {
 		return err
 	}
@@ -199,7 +235,7 @@ func likePattern(q string) string {
 // SearchMessages finds user/assistant messages containing q. botID may be
 // empty to search all of the user's bots.
 func (s *Store) SearchMessages(ctx context.Context, userID, botID, q string) ([]*Message, error) {
-	query := `SELECT m.id,m.bot_id,m.role,m.text,m.reasoning,m.attachments,m.tool_calls,m.tool_call_id,m.tool_name,m.status,m.created_at,m.duration_ms
+	query := `SELECT m.id,m.bot_id,m.role,m.text,m.reasoning,m.attachments,m.tool_calls,m.tool_call_id,m.tool_name,m.status,m.created_at,m.duration_ms,m.approval
 		FROM messages m JOIN bots b ON b.id=m.bot_id
 		WHERE b.user_id=? AND m.role IN ('user','assistant') AND m.text LIKE ? ESCAPE '\'`
 	args := []any{userID, likePattern(q)}
@@ -209,6 +245,34 @@ func (s *Store) SearchMessages(ctx context.Context, userID, botID, q string) ([]
 	}
 	query += ` ORDER BY m.id DESC LIMIT 50`
 	return s.queryMessages(ctx, query, args...)
+}
+
+func approvalJSON(a *Approval) any {
+	if a == nil {
+		return nil
+	}
+	return jsonText(a)
+}
+
+// MessageByApproval finds the user's message carrying approval id.
+func (s *Store) MessageByApproval(ctx context.Context, userID, id string) (*Message, error) {
+	ms, err := s.queryMessages(ctx, `SELECT `+prefixed("m.", msgCols)+` FROM messages m JOIN bots b ON b.id=m.bot_id
+		WHERE b.user_id=? AND m.approval IS NOT NULL AND json_extract(m.approval,'$.id')=?`, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(ms) == 0 {
+		return nil, ErrNotFound
+	}
+	return ms[0], nil
+}
+
+func prefixed(p, cols string) string {
+	parts := strings.Split(cols, ",")
+	for i := range parts {
+		parts[i] = p + parts[i]
+	}
+	return strings.Join(parts, ",")
 }
 
 // FailStreaming marks messages left mid-stream by a previous process as errors.

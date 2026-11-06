@@ -25,7 +25,9 @@ type Config struct {
 	MaxSteps       int           // MAX_STEPS: model calls per user turn
 	TurnTimeout    time.Duration // TURN_TIMEOUT: wall-clock limit of one turn, e.g. "10m"
 	SandboxImage   string        // SANDBOX_IMAGE: Docker image for run_command; "off" disables the sandbox
-	SandboxNetwork bool          // SANDBOX_NETWORK=1 lets sandbox commands reach the network
+	SandboxNetwork string        // SANDBOX_NETWORK: "public" (default; internet via a proxy that blocks private addresses) or "none"
+	SandboxAllow   string        // SANDBOX_ALLOW_HOSTS: optional comma-separated domains the sandbox may reach
+	SandboxCIDRs   string        // SANDBOX_ALLOW_CIDRS: extra ranges treated as public, e.g. 198.18.0.0/15 behind fake-IP DNS
 }
 
 func FromEnv() Config {
@@ -42,8 +44,10 @@ func FromEnv() Config {
 		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
 		MaxSteps:       envInt("MAX_STEPS", 16),
 		TurnTimeout:    envDuration("TURN_TIMEOUT", 10*time.Minute),
-		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:1"),
-		SandboxNetwork: os.Getenv("SANDBOX_NETWORK") == "1",
+		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:2"),
+		SandboxNetwork: sandboxNetwork(os.Getenv("SANDBOX_NETWORK")),
+		SandboxAllow:   os.Getenv("SANDBOX_ALLOW_HOSTS"),
+		SandboxCIDRs:   os.Getenv("SANDBOX_ALLOW_CIDRS"),
 	}
 	c.ImageBaseURL = env("IMAGE_BASE_URL", c.LLMBaseURL)
 	c.ImageAPIKey = env("IMAGE_API_KEY", c.LLMAPIKey)
@@ -95,4 +99,12 @@ func envDuration(k string, def time.Duration) time.Duration {
 		return d
 	}
 	return def
+}
+
+func sandboxNetwork(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "0", "false", "off", "none", "no":
+		return "none"
+	}
+	return "public"
 }

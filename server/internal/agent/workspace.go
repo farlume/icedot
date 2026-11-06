@@ -26,7 +26,7 @@ type Sandbox interface {
 
 const workspacePrompt = `# 工作区
 你有一个持久的工作区：Linux 容器里的 /workspace（每个 bot 独立，文件跨轮次保留）。
-- 环境：Python 3.12（weasyprint、markdown、python-pptx、python-docx、openpyxl、matplotlib、pandas、pillow、pypdf）、bash、jq、zip、中文字体（Noto CJK）；默认没有网络，不能 pip install。
+- 环境：Python 3.12（weasyprint、markdown、python-pptx、python-docx、openpyxl、matplotlib、pandas、pillow、pypdf）、bash、jq、zip、git、curl、中文字体（Noto CJK）。
 - 用 write_file 写文件，用 run_command 执行命令（单次最长 120 秒），用 read_file 查看文本结果。
 - 生成的成品用 deliver_file 的 path 参数交付给用户；不要让用户自己去工作区找文件。
 - 技能目录只读挂载在 /skills/<技能名>，技能说明里提到的脚本从那里运行。`
@@ -36,7 +36,7 @@ func (r *Runner) workspaceTools() []tool {
 	return []tool{
 		{
 			name:        "run_command",
-			description: "在工作区（/workspace，Linux 容器，无网络）里用 bash 执行命令，返回退出码和输出。用于运行脚本、转换文件、处理数据。",
+			description: "在工作区（/workspace，Linux 容器）里用 bash 执行命令，返回退出码和输出。用于运行脚本、转换文件、处理数据、下载代码（能否联网见系统提示「工作区」）。",
 			params:      `{"type":"object","properties":{"command":{"type":"string","description":"bash 命令，工作目录为 /workspace"},"timeout_seconds":{"type":"integer","description":"超时秒数，默认且最多 120"}},"required":["command"]}`,
 			limit: func(args json.RawMessage) time.Duration {
 				var a struct {
@@ -118,6 +118,11 @@ func (r *Runner) workspaceTools() []tool {
 func (r *Runner) workspaceSection(botID string) string {
 	var b strings.Builder
 	b.WriteString("\n\n" + workspacePrompt)
+	if n, ok := r.opts.Sandbox.(interface{ Network() string }); ok && n.Network() == "public" {
+		b.WriteString("\n- 网络：可以访问公网的 http/https（git clone、curl、pip install 都行，pip 装的包保存在工作区 .pydeps 里、之后一直可用）；内网和本机地址不可访问。")
+	} else {
+		b.WriteString("\n- 网络：没有网络，不能下载或 pip install。")
+	}
 	list, err := r.opts.Sandbox.List(botID, 40)
 	if err == nil && len(list) > 0 {
 		b.WriteString("\n当前工作区文件：\n")

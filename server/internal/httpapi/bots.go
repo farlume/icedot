@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"icedot.local/server/internal/agent"
 	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
 )
@@ -28,6 +29,29 @@ func (s *Server) withBusy(b *store.Bot) *store.Bot {
 
 func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"skills": s.runner.Skills().For(currentUser(r).ID).All()})
+}
+
+// resolveApproval answers a bot's request that needs the user's OK
+// (installing a skill): {"approve": true|false} → the updated tool message.
+func (s *Server) resolveApproval(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Approve *bool `json:"approve"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Approve == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "需要 approve: true 或 false")
+		return
+	}
+	m, err := s.runner.ResolveApproval(r.Context(), currentUser(r).ID, r.PathValue("id"), *body.Approve)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "请求不存在")
+	case errors.Is(err, agent.ErrApprovalDone):
+		writeError(w, http.StatusConflict, "conflict", err.Error())
+	case err != nil:
+		s.internal(w, r, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"message": m})
+	}
 }
 
 // deleteSkill uninstalls one of the user's own skills.

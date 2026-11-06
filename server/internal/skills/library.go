@@ -129,6 +129,71 @@ func (l *Library) Install(userID, src string) (*Skill, error) {
 	return nil, errors.New("安装后没能加载这个技能")
 }
 
+// Staged is a validated copy of a skill waiting for the user's approval.
+type Staged struct {
+	ID       string
+	Skill    *Skill
+	Replaces bool // the user already has a skill of this name
+}
+
+// stageDir holds staged copies; hidden, so load() never picks them up.
+func (l *Library) stageDir(userID, id string) string {
+	return filepath.Join(l.UserDir(userID), ".staged", id)
+}
+
+// Stage validates the skill folder at src (untrusted: a bot's workspace) and
+// keeps a copy until Commit or Discard, so what the user approves is exactly
+// what gets installed even if the workspace changes meanwhile.
+func (l *Library) Stage(userID, id, src string) (*Staged, error) {
+	if l.UserDir(userID) == "" {
+		return nil, errors.New("这个服务器没有开启安装技能")
+	}
+	if strings.ContainsAny(id, `/\.`) || id == "" {
+		return nil, errors.New("bad staging id")
+	}
+	probe, err := loadOne(src)
+	if err != nil {
+		return nil, fmt.Errorf("不是有效的技能：%w", err)
+	}
+	if l.builtin.Get(probe.Name) != nil {
+		return nil, fmt.Errorf("技能名 %q 与内置技能重名，请换一个名字", probe.Name)
+	}
+	dst := filepath.Join(l.stageDir(userID, id), probe.Name)
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return nil, err
+	}
+	if err := copyTree(src, dst); err != nil {
+		os.RemoveAll(l.stageDir(userID, id))
+		return nil, err
+	}
+	staged, err := loadOne(dst)
+	if err != nil {
+		os.RemoveAll(l.stageDir(userID, id))
+		return nil, err
+	}
+	staged.Source, staged.mount = SourceUser, UserMount
+	existing := l.For(userID).Get(staged.Name)
+	return &Staged{ID: id, Skill: staged, Replaces: existing != nil && existing.Source == SourceUser}, nil
+}
+
+// Commit installs a staged skill.
+func (l *Library) Commit(userID, id string) (*Skill, error) {
+	dir := l.stageDir(userID, id)
+	defer os.RemoveAll(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		return nil, errors.New("待安装的技能已不存在，请让 bot 重新提交")
+	}
+	return l.Install(userID, filepath.Join(dir, entries[0].Name()))
+}
+
+// Discard drops a staged skill.
+func (l *Library) Discard(userID, id string) {
+	if !strings.ContainsAny(id, `/\.`) && id != "" {
+		os.RemoveAll(l.stageDir(userID, id))
+	}
+}
+
 // Remove deletes one of the user's installed skills.
 func (l *Library) Remove(userID, name string) error {
 	dir := l.UserDir(userID)

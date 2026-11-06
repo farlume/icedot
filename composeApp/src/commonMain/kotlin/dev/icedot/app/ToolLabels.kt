@@ -12,7 +12,7 @@ fun toolLabel(app: AppController, name: String?, arguments: String?, running: Bo
     val (verb, detail) = when (name) {
         "load_skill" -> "使用技能" to arg("name")?.let(app::skillTitle)
         "read_skill_file" -> "读取技能资料" to arg("path")
-        "install_skill" -> "安装技能" to (arg("skill") ?: arg("github")?.removePrefix("https://")?.removePrefix("github.com/") ?: arg("path")?.trimEnd('/')?.substringAfterLast('/'))
+        "install_skill" -> "提交安装技能" to (arg("skill") ?: arg("path")?.trimEnd('/')?.substringAfterLast('/'))
         "uninstall_skill" -> "删除技能" to arg("name")?.let(app::skillTitle)
         "get_current_time" -> "查看时间" to null
         "remember" -> "记住" to arg("content")

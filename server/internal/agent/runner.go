@@ -361,7 +361,7 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 				case err != nil:
 					tm.Text, tm.Status = "工具出错："+err.Error(), store.StatusError
 				default:
-					tm.Text = res.Text
+					tm.Text, tm.Approval = res.Text, res.Approval
 					delivered = mergeDeliverables(delivered, res.Attachments)
 				}
 			}

@@ -14,7 +14,7 @@ func newTest(t *testing.T) *Docker {
 	t.Helper()
 	img := os.Getenv("SANDBOX_IMAGE")
 	if img == "" {
-		img = "icedot-sandbox:1"
+		img = "icedot-sandbox:2"
 	}
 	skills := t.TempDir()
 	os.MkdirAll(filepath.Join(skills, "demo"), 0o755)
@@ -94,5 +94,60 @@ func TestOutputKeepsHeadAndTail(t *testing.T) {
 	s := b.String()
 	if !strings.HasPrefix(s, "HEAD") || !strings.HasSuffix(s, "TAIL") || len(s) > maxOutput+200 {
 		t.Fatalf("bad truncation (%d bytes)", len(s))
+	}
+}
+
+// Public mode: the internet is reachable through the egress proxy; private,
+// link-local and host addresses are refused, and going around the proxy has
+// no route. Needs internet access (github.com); skipped otherwise.
+func TestPublicNetwork(t *testing.T) {
+	img := os.Getenv("SANDBOX_IMAGE")
+	if img == "" {
+		img = "icedot-sandbox:2"
+	}
+	d, err := New(context.Background(), Config{Image: img, Root: t.TempDir(), Timeout: 60 * time.Second, Network: NetworkPublic,
+		AllowCIDRs: os.Getenv("SANDBOX_ALLOW_CIDRS")})
+	if err != nil {
+		t.Skip("sandbox unavailable: ", err)
+	}
+	ctx := context.Background()
+	code := func(args string) string {
+		t.Helper()
+		res, err := d.Run(ctx, "", "net", "curl -s -o /dev/null -m 20 -w '%{http_code}' "+args+"; echo \" exit=$?\"", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(res.Output)
+	}
+	if got := code("https://github.com/"); !strings.HasPrefix(got, "200") && !strings.HasPrefix(got, "301") {
+		if strings.Contains(got, "502") || got == "000 exit=56" {
+			t.Skip("public internet not reachable through the proxy (no internet, or fake-IP DNS without SANDBOX_ALLOW_CIDRS): ", got)
+		}
+		t.Fatalf("public https: %s", got)
+	}
+	// Plain HTTP refusals come back as the proxy's 403; refused HTTPS
+	// tunnels make curl fail with exit 56.
+	for _, url := range []string{
+		"http://169.254.169.254/latest/meta-data/", // cloud metadata
+		"http://10.0.0.1/",
+		"http://192.168.1.1/",
+		"http://host.docker.internal/", // the Docker host (private address)
+		"http://host.docker.internal:8080/",
+		"https://github.com:22/", // only 80/443
+	} {
+		if got := code(url); !strings.HasPrefix(got, "403") && got != "000 exit=56" {
+			t.Errorf("%s should be refused by the proxy, got %s", url, got)
+		}
+	}
+	// 127.0.0.1 bypasses the proxy and is the container's own loopback.
+	if got := code("http://127.0.0.1:8080/"); !strings.HasPrefix(got, "000") {
+		t.Errorf("loopback: %s", got)
+	}
+	if got := code("--noproxy '*' https://1.1.1.1/"); !strings.HasPrefix(got, "000") {
+		t.Errorf("bypassing the proxy must fail, got %s", got)
+	}
+	res, err := d.Run(ctx, "", "net", "git ls-remote https://github.com/anthropics/skills HEAD | cut -c1-7", 0)
+	if err != nil || res.ExitCode != 0 || len(strings.TrimSpace(res.Output)) != 7 {
+		t.Errorf("git through proxy: %+v %v", res, err)
 	}
 }

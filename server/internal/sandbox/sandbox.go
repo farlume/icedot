@@ -2,9 +2,15 @@
 //
 // Each bot has a persistent workspace directory on the host, bind-mounted at
 // /workspace. The skills directory is mounted read-only at /skills so skill
-// scripts can be run as-is. Containers have no network by default, run as an
-// unprivileged user with a read-only root filesystem, and are limited in CPU,
-// memory, process count and wall time.
+// scripts can be run as-is. Containers run as an unprivileged user with a
+// read-only root filesystem, and are limited in CPU, memory, process count
+// and wall time.
+//
+// Network: in "public" mode containers join an internal Docker network with
+// no route out; an egress proxy container (egress.py, same image) is their
+// only exit and refuses non-public destinations, so commands can use the
+// internet but not the host, the LAN or cloud metadata. "none" gives
+// containers no network at all.
 package sandbox
 
 import (
@@ -32,11 +38,22 @@ type Config struct {
 	// UserSkillsRoot holds <userID>/<skill>/ folders; a user's folder is
 	// mounted read-only at /user-skills. May be empty.
 	UserSkillsRoot string
-	Network        bool          // allow outbound network
+	Network        string        // NetworkPublic or NetworkNone
+	AllowHosts     string        // optional comma-separated domain allow list for the proxy
+	AllowCIDRs     string        // extra ranges the proxy treats as public (fake-IP DNS setups)
 	Timeout        time.Duration // default and max per command
 	Memory         string        // e.g. "1g"
 	CPUs           string        // e.g. "1"
 }
+
+const (
+	NetworkNone   = "none"
+	NetworkPublic = "public"
+
+	netName    = "icedot-sandbox" // internal network shared by sandbox containers
+	egressName = "icedot-egress"
+	egressURL  = "http://icedot-egress:3128"
+)
 
 type Docker struct {
 	cfg Config
@@ -81,7 +98,55 @@ func New(ctx context.Context, cfg Config) (*Docker, error) {
 	if out, err := exec.CommandContext(ctx, cfg.Docker, "image", "inspect", "--format", "{{.Id}}", cfg.Image).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("sandbox image %s unavailable: %v: %s", cfg.Image, err, strings.TrimSpace(string(out)))
 	}
-	return &Docker{cfg: cfg}, nil
+	if cfg.Network != NetworkPublic {
+		cfg.Network = NetworkNone
+	}
+	d := &Docker{cfg: cfg}
+	if cfg.Network == NetworkPublic {
+		if err := d.startEgress(ctx); err != nil {
+			return nil, fmt.Errorf("sandbox network: %w", err)
+		}
+	}
+	return d, nil
+}
+
+// Network reports the network mode commands run with.
+func (d *Docker) Network() string { return d.cfg.Network }
+
+// startEgress creates the internal network and (re)starts the proxy on it.
+func (d *Docker) startEgress(ctx context.Context) error {
+	docker := func(args ...string) error {
+		out, err := exec.CommandContext(ctx, d.cfg.Docker, args...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("docker %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if docker("network", "inspect", netName) != nil {
+		if err := docker("network", "create", "--internal", netName); err != nil {
+			return err
+		}
+	}
+	exec.CommandContext(ctx, d.cfg.Docker, "rm", "-f", egressName).Run()
+	if err := docker("run", "-d", "--name", egressName, "--restart", "unless-stopped",
+		"--user", "1000:1000", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--pids-limit", "256", "--memory", "256m",
+		"-e", "ALLOW_HOSTS="+d.cfg.AllowHosts, "-e", "ALLOW_CIDRS="+d.cfg.AllowCIDRs,
+		d.cfg.Image, "python", "/opt/icedot/egress.py"); err != nil {
+		return err
+	}
+	if err := docker("network", "connect", netName, egressName); err != nil {
+		return err
+	}
+	// Wait until the proxy accepts connections, so the first command works.
+	probe := `import socket; socket.create_connection(("127.0.0.1", 3128), 1)`
+	for i := 0; i < 50; i++ {
+		if exec.CommandContext(ctx, d.cfg.Docker, "exec", egressName, "python", "-c", probe).Run() == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("egress proxy did not start")
 }
 
 // Workspace returns (and creates) the host directory of a bot's workspace.
@@ -132,7 +197,13 @@ func (d *Docker) Run(ctx context.Context, userID, botID, command string, timeout
 		"-e", "HOME=/home/bot",
 		"-v", ws + ":/workspace:rw", "-w", "/workspace",
 	}
-	if !d.cfg.Network {
+	if d.cfg.Network == NetworkPublic {
+		args = append(args, "--network", netName)
+		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+			args = append(args, "-e", k+"="+egressURL)
+		}
+		args = append(args, "-e", "NO_PROXY=localhost,127.0.0.1", "-e", "no_proxy=localhost,127.0.0.1")
+	} else {
 		args = append(args, "--network", "none")
 	}
 	if d.cfg.SkillsDir != "" {

@@ -70,7 +70,7 @@ func run(log *slog.Logger) error {
 	if cfg.SandboxImage != "off" {
 		sb, err := sandbox.New(context.Background(), sandbox.Config{
 			Image: cfg.SandboxImage, Root: filepath.Join(cfg.DataDir, "workspaces"),
-			SkillsDir: cfg.SkillsDir, UserSkillsRoot: userSkills, Network: cfg.SandboxNetwork,
+			SkillsDir: cfg.SkillsDir, UserSkillsRoot: userSkills, Network: cfg.SandboxNetwork, AllowHosts: cfg.SandboxAllow, AllowCIDRs: cfg.SandboxCIDRs,
 		})
 		if err != nil {
 			log.Warn("sandbox disabled: run_command and script-based skills are unavailable", "err", err)

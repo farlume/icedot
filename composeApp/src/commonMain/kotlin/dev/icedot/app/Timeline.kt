@@ -3,6 +3,7 @@ package dev.icedot.app
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -185,6 +186,8 @@ fun StepsTimeline(app: AppController, chat: ChatController, item: ChatItem.Steps
     val expanded = expandedByUser ?: live
     val failed = states.values.count { it == StepState.Failed || it == StepState.Timeout }
 
+    // One Column so the pieces keep their order inside the reversed chat list.
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -243,9 +246,12 @@ fun StepsTimeline(app: AppController, chat: ChatController, item: ChatItem.Steps
             }
         }
     }
+    // Requests waiting for the user stay visible even when the timeline is collapsed.
+    item.messages.mapNotNull { it.approval }.forEach { ApprovalCard(chat, it) }
     // Files that ended up attached to a step message (e.g. a turn cut short).
     val files = item.messages.flatMap { it.attachments }
     if (files.isNotEmpty()) AttachmentsView(app, files)
+    }
 }
 
 @Composable

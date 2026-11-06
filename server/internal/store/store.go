@@ -105,6 +105,8 @@ var migrations = []string{
 	// NULL = every skill on the server (the default); otherwise a JSON array of names.
 	`ALTER TABLE bots ADD COLUMN skills TEXT;`,
 	`ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;`,
+	// JSON Approval on tool messages that wait for the user (e.g. installing a skill).
+	`ALTER TABLE messages ADD COLUMN approval TEXT;`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

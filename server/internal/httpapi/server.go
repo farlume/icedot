@@ -51,6 +51,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/skills", s.auth(s.listSkills))
 	mux.HandleFunc("DELETE /api/skills/{name}", s.auth(s.deleteSkill))
+	mux.HandleFunc("POST /api/approvals/{id}", s.auth(s.resolveApproval))
 
 	mux.HandleFunc("POST /api/uploads", s.auth(s.upload))
 	mux.HandleFunc("GET /api/files/{id}", s.auth(s.file))

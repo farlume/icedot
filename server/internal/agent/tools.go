@@ -19,6 +19,7 @@ import (
 type ToolResult struct {
 	Text        string
 	Attachments []store.Attachment
+	Approval    *store.Approval // the user must confirm before it takes effect
 }
 
 type toolEnv struct {

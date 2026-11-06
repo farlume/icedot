@@ -1,5 +1,5 @@
 # icedot sandbox: where bots run commands and skill scripts.
-# Build: docker build -t icedot-sandbox:1 server/sandbox
+# Build: docker build -t icedot-sandbox:2 server/sandbox
 FROM python:3.12-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 LANG=C.UTF-8
@@ -42,5 +42,12 @@ RUN python -c 'from fontTools.ttLib import TTCollection as C; [f.save("/usr/loca
 # /home/bot is a tmpfs at run time, so system-wide config lives in /etc.
 RUN printf 'font.family: sans-serif\nfont.sans-serif: Noto Sans CJK SC, DejaVu Sans\naxes.unicode_minus: False\n' > /etc/matplotlibrc
 ENV MATPLOTLIBRC=/etc/matplotlibrc MPLCONFIGDIR=/tmp/matplotlib
+# git for fetching code/skills (through the egress proxy).
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+# pip installs persist in the workspace (the root filesystem is read-only).
+ENV PIP_TARGET=/workspace/.pydeps PYTHONPATH=/workspace/.pydeps PIP_DISABLE_PIP_VERSION_CHECK=1
+# The egress proxy runs from this same image (see internal/sandbox).
+COPY egress.py /opt/icedot/egress.py
 USER bot
 WORKDIR /workspace

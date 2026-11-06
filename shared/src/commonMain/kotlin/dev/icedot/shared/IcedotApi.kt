@@ -129,6 +129,15 @@ class IcedotApi(
 
     suspend fun skills(): List<Skill> = call(SkillsResponse.serializer()) { http.get(url("/api/skills")) { auth() } }.skills
 
+    /** Answers a bot's request that needs the user's OK; returns the updated message. */
+    suspend fun resolveApproval(id: String, approve: Boolean): Message =
+        call(MessageEnvelope.serializer()) {
+            http.post(url("/api/approvals/$id")) {
+                auth()
+                setBody(TextContent(buildJsonObject { put("approve", approve) }.toString(), ContentType.Application.Json))
+            }
+        }.message
+
     suspend fun deleteSkill(name: String) = callUnit { http.delete(url("/api/skills/$name")) { auth() } }
 
     suspend fun deleteBot(id: String) = callUnit { http.delete(url("/api/bots/$id")) { auth() } }

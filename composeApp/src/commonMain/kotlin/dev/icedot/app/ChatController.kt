@@ -216,6 +216,20 @@ class ChatController(
         }
     }
 
+    /** Answers a pending approval (e.g. installing a skill) shown in the chat. */
+    fun resolveApproval(id: String, approve: Boolean) {
+        scope.launch {
+            try {
+                val m = api.resolveApproval(id, approve)
+                upsert(m)
+                if (m.approval?.status == "approved") app.loadSkills(force = true)
+                if (m.approval?.status == "failed") app.toast = m.approval?.error ?: "安装失败"
+            } catch (e: ApiException) {
+                app.report(e)
+            }
+        }
+    }
+
     fun stop() {
         scope.launch {
             try {

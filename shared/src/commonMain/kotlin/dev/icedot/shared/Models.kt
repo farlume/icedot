@@ -121,6 +121,32 @@ data class Message(
     @SerialName("created_at") val createdAt: String = "",
     /** Model call (assistant) or tool run (tool) time, in milliseconds. */
     @SerialName("duration_ms") val durationMs: Long = 0,
+    /** Something the bot asked to do that waits for the user's OK. */
+    val approval: Approval? = null,
+)
+
+@Serializable
+data class Approval(
+    val id: String,
+    val kind: String = "",
+    /** pending · approved · rejected · failed */
+    val status: String = "pending",
+    val skill: SkillInfo? = null,
+    val error: String? = null,
+) {
+    val pending: Boolean get() = status == "pending"
+}
+
+@Serializable
+data class SkillInfo(
+    val name: String,
+    val title: String = "",
+    val description: String = "",
+    val compatibility: String? = null,
+    val license: String? = null,
+    val from: String = "",
+    val files: List<String> = emptyList(),
+    val replaces: Boolean = false,
 )
 
 @Serializable

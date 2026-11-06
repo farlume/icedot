@@ -92,7 +92,7 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 
 两类来源：
 - **内置**：服务端 `SKILLS_DIR`（默认 `./skills`），启动时加载，所有用户可见，沙箱里挂载在 `/skills/<目录名>`。
-- **用户安装**：bot 在对话中用 `install_skill` 安装（来自 GitHub，或 bot 自己在工作区写的技能目录），存在 `$ICEDOT_DATA_DIR/skills/<用户>/<name>/`，只对该用户的所有 bot 可见，沙箱里挂载在 `/user-skills/<name>`。不能与内置技能重名；拒绝符号链接，单文件 ≤5MB、总计 ≤20MB、≤300 个文件。
+- **用户安装**：bot 把工作区里的技能目录（自己用 `git clone`/`curl` 下载的，或自己写的）用 `install_skill` 提交，**用户在聊天里的确认卡片上点「安装」后才生效**，存在 `$ICEDOT_DATA_DIR/skills/<用户>/<name>/`，只对该用户的所有 bot 可见，沙箱里挂载在 `/user-skills/<name>`。不能与内置技能重名；拒绝符号链接，单文件 ≤5MB、总计 ≤20MB、≤300 个文件。
 
 技能只是数据：能力来自技能里的说明和脚本，服务端只提供通用的沙箱执行能力。技能目录在沙箱里只读挂载为 `/skills/<目录名>`，模型按技能说明用 `run_command` 运行其中的脚本（例如 `skills/pdf` 用 Markdown 生成 PDF，`skills/pptx` 用 JSON 生成 PPT）。新增能力只需新增技能目录，不改服务端代码。
 
@@ -139,9 +139,17 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 - `fetch_url`：抓取网页正文（截断）。
 - `deliver_file`：把成品（文档、代码、表格等文本文件）作为文件交付。
 - `generate_image`：配置了 `IMAGE_MODEL` 时启用。
-- `run_command` / `write_file` / `read_file`：配置了沙箱时启用。每个 bot 有一个持久工作区（容器内 `/workspace`），命令在一次性 Docker 容器里执行：默认无网络、非 root、只读根文件系统、限制 CPU/内存/进程数，单条命令最长 120 秒。删除 bot 时工作区一并删除。
+- `run_command` / `write_file` / `read_file`：配置了沙箱时启用。每个 bot 有一个持久工作区（容器内 `/workspace`），命令在一次性 Docker 容器里执行：网络见下、非 root、只读根文件系统、限制 CPU/内存/进程数，单条命令最长 120 秒。删除 bot 时工作区一并删除。
+  网络（`SANDBOX_NETWORK`）：默认 `public`——容器在一个没有出口的内部网络上，唯一出口是代理容器 `icedot-egress`，只放行 80/443 端口的公网地址，拒绝内网、本机、链路本地（云元数据）、Docker 宿主机等非公网地址，因此 `git clone`、`curl`、`pip install`（装到工作区 `.pydeps`）可用但碰不到服务器所在网络；`none` 完全断网。
 - `deliver_file`：除 `filename + content` 交付文本外，有沙箱时可用 `path` 交付工作区文件（PDF、DOCX、XLSX、PPTX、ZIP、图片或文本；二进制文件须与扩展名的文件头一致）。
-- `install_skill` / `uninstall_skill`：安装（`github` 或工作区 `path`，多技能仓库用 `skill` 指定）或删除用户技能；只在用户明确要求时使用。安装后若该 bot 用的是显式技能列表，会自动加入新技能。
+- `install_skill`：把工作区 `path` 里的技能（多技能目录用 `skill` 指定）校验后暂存，并在工具消息上附带 `approval`（`{id, kind:"install_skill", status:"pending", skill:{name,title,description,compatibility,license,from,files,replaces}}`）。暂存的是当时的副本，之后工作区再改也不影响要安装的内容。
+- `uninstall_skill`：删除用户技能；只在用户明确要求时使用。
+
+### 用户确认
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/approvals/{id}` | 请求 `{approve: true|false}`，响应 `{message}`（更新后的工具消息，`approval.status` 为 `approved`/`rejected`/`failed`）。已处理过 → `409 conflict`。确认安装后，若该 bot 用的是显式技能列表，会自动加入新技能。 |
 - `load_skill` / `read_skill_file`：系统提示里只列出技能的名字和描述，模型判断任务相符时用 `load_skill` 读取完整说明，用 `read_skill_file` 读取技能附带的模板等文件。客户端把 `load_skill` 显示为「使用技能 · 标题」。
 
 ### 交付产物
