@@ -24,6 +24,7 @@ targets:
       properties:
         CFBundleDisplayName: icedot
         UILaunchScreen: {}
+        CADisableMinimumFrameDurationOnPhone: true
         UIUserInterfaceStyle: Light
         NSPhotoLibraryUsageDescription: 选择图片发送给 Bot。
         NSAppTransportSecurity:

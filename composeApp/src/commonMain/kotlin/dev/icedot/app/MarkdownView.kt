@@ -122,7 +122,8 @@ private fun TableView(t: MdBlock.Table) {
     ) {
         TableRow(t.header, widths, header = true)
         t.rows.forEach { row ->
-            HorizontalDivider(color = Palette.Chip)
+            // fillMaxWidth is unbounded inside horizontalScroll, so size explicitly.
+            HorizontalDivider(Modifier.width(widths.fold(0.dp) { a, w -> a + w }), color = Palette.Chip)
             TableRow(row, widths, header = false)
         }
     }

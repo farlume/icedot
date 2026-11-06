@@ -176,11 +176,14 @@ private fun TextPreviewDialog(app: AppController, attachment: Attachment, onShar
                             val s = content.decodeToString()
                             if (s.length > 400_000) s.take(400_000) + "\n\n…（内容过长，已截断，完整文件请分享或保存）" else s
                         }
-                        // Prose (Markdown, plain text) wraps; tabular data and code keep
-                        // their lines intact and scroll sideways instead.
-                        val prose = attachment.mime == "text/markdown" || attachment.mime == "text/plain"
+                        // Markdown is rendered; plain text wraps; tabular data and code
+                        // keep their lines intact and scroll sideways instead.
+                        val markdown = attachment.mime.startsWith("text/markdown") || attachment.extension in setOf("md", "markdown")
+                        val prose = markdown || attachment.mime.startsWith("text/plain")
                         val base = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                        SelectionContainer {
+                        if (markdown) SelectionContainer {
+                            MarkdownView(text, base.padding(horizontal = 20.dp, vertical = 8.dp))
+                        } else SelectionContainer {
                             Text(
                                 text,
                                 fontFamily = FontFamily.Monospace,
