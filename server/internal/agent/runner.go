@@ -40,6 +40,8 @@ type Options struct {
 	Sandbox Sandbox
 	// Video, when set, enables the generate_video tool.
 	Video llm.VideoGenerator
+	// VideoAudio says the video model can generate sound.
+	VideoAudio bool
 	// Search, when set, enables the web_search tool.
 	Search websearch.Searcher
 }

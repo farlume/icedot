@@ -20,6 +20,7 @@ go run ./cmd/icedot-server
 | `IMAGE_MODEL` / `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_SIZE` | – | 配置后启用 `generate_image`（OpenAI 兼容 `/images/generations`） |
 | `SEARCH` | `bing` | `web_search` 的搜索源：`bing` 抓取 Bing 结果页（免 Key，但页面改版或被限流时会失败）；`off` 关闭 |
 | `VIDEO_MODEL` / `VIDEO_BASE_URL` / `VIDEO_API_KEY` | – / 同 IMAGE_* | 方舟 Seedance 模型或接入点 ID（ep-…），配置后启用 `generate_video`（异步任务，单次最长 8 分钟，生成的 mp4 自动交付并复制到工作区 `videos/`） |
+| `VIDEO_AUDIO` | `true` | 视频模型能否出声音。Seedance 1.x 不能，设为 `false`，工具会说明是无声视频 |
 | `CONTEXT_TOKENS` | `128000` | 未压缩历史超过此估算值时，把较早部分合并进摘要 |
 | `SKILLS_DIR` | `./skills` | 技能目录，每个子目录一个 `SKILL.md`（见 docs/api.md「技能」），启动时加载 |
 | `SANDBOX_IMAGE` | `icedot-sandbox:3` | 执行 `run_command` 和技能脚本的 Docker 镜像；`off` 关闭沙箱。镜像不存在或 Docker 不可用时自动关闭并打日志 |

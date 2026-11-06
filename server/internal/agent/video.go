@@ -19,18 +19,25 @@ import (
 const videoLimit = 8 * time.Minute
 
 func (r *Runner) videoTool() tool {
+	desc := "用 AI 生成一段视频（几秒到十几秒，可带配音/音效），生成后直接交付给用户。通常需要 1～3 分钟。" +
+		"prompt 写清楚主体、动作、镜头运动、场景、风格和氛围；要说的台词用引号写明。"
+	audio := `,"audio":{"type":"boolean","description":"是否生成声音（配音、音效、音乐），默认 true"}`
+	if !r.opts.VideoAudio {
+		desc = "用 AI 生成一段无声视频（几秒到十几秒），生成后直接交付给用户。通常需要 1～3 分钟。" +
+			"prompt 写清楚主体、动作、镜头运动、场景、风格和氛围。当前视频模型不能生成声音，需要配音或音乐时如实告诉用户，可以用字幕代替台词。"
+		audio = ""
+	}
 	return tool{
 		name: "generate_video",
-		description: "用 AI 生成一段视频（几秒到十几秒，可带配音/音效），生成后直接交付给用户。通常需要 1～3 分钟。" +
-			"prompt 写清楚主体、动作、镜头运动、场景、风格和氛围；要说的台词用引号写明。" +
+		description: desc +
 			"想让画面从某张图开始（图生视频），把图片 id（对话里的 [图片 id=…]，或 generate_image 返回的 id）或工作区图片路径填到 image。",
 		params: `{"type":"object","properties":{` +
 			`"prompt":{"type":"string","description":"视频描述"},` +
 			`"image":{"type":"string","description":"可选，首帧图片：图片 id 或工作区路径"},` +
 			`"duration":{"type":"integer","minimum":4,"maximum":15,"description":"时长（秒），默认 5"},` +
 			`"aspect":{"type":"string","enum":["16:9","9:16","1:1","4:3","3:4","21:9"],"description":"画幅，默认 16:9（有首帧图时默认跟随图片）；手机竖屏用 9:16"},` +
-			`"resolution":{"type":"string","enum":["480p","720p"],"description":"清晰度，默认 720p"},` +
-			`"audio":{"type":"boolean","description":"是否生成声音（配音、音效、音乐），默认 true"}},"required":["prompt"]}`,
+			`"resolution":{"type":"string","enum":["480p","720p"],"description":"清晰度，默认 720p"}` +
+			audio + `},"required":["prompt"]}`,
 		limit: func(json.RawMessage) time.Duration { return videoLimit },
 		run: func(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error) {
 			var a struct {
@@ -41,7 +48,7 @@ func (r *Runner) videoTool() tool {
 			if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.Prompt) == "" {
 				return ToolResult{}, errors.New("prompt 不能为空")
 			}
-			req := llm.VideoRequest{Prompt: a.Prompt, Duration: 5, Ratio: a.Aspect, Resolution: a.Resolution, Audio: a.Audio == nil || *a.Audio}
+			req := llm.VideoRequest{Prompt: a.Prompt, Duration: 5, Ratio: a.Aspect, Resolution: a.Resolution, Audio: r.opts.VideoAudio && (a.Audio == nil || *a.Audio)}
 			if a.Duration != 0 {
 				req.Duration = min(max(a.Duration, 4), 15)
 			}

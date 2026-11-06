@@ -78,8 +78,9 @@ func run(log *slog.Logger) error {
 		opts.Search = websearch.NewBing()
 	}
 	if cfg.VideoModel != "" && cfg.VideoAPIKey != "" {
-		log.Info("video model", "base_url", cfg.VideoBaseURL, "model", cfg.VideoModel)
+		log.Info("video model", "base_url", cfg.VideoBaseURL, "model", cfg.VideoModel, "audio", cfg.VideoAudio)
 		opts.Video = llm.NewArkVideo(cfg.VideoBaseURL, cfg.VideoAPIKey, cfg.VideoModel)
+		opts.VideoAudio = cfg.VideoAudio
 	}
 	if cfg.SandboxImage != "off" {
 		sb, err := sandbox.New(context.Background(), sandbox.Config{

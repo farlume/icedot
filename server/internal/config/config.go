@@ -25,6 +25,7 @@ type Config struct {
 	VideoModel     string        // VIDEO_MODEL: Ark Seedance model or endpoint id; empty disables generate_video
 	VideoBaseURL   string        // VIDEO_BASE_URL; defaults to IMAGE_BASE_URL
 	VideoAPIKey    string        // VIDEO_API_KEY; defaults to IMAGE_API_KEY
+	VideoAudio     bool          // VIDEO_AUDIO: the video model can generate sound (false for Seedance 1.x)
 	ContextTokens  int           // CONTEXT_TOKENS: history budget before compaction
 	MaxSteps       int           // MAX_STEPS: model calls per user turn
 	TurnTimeout    time.Duration // TURN_TIMEOUT: wall-clock limit of one turn, e.g. "10m"
@@ -46,6 +47,7 @@ func FromEnv() Config {
 		ImageModel:     os.Getenv("IMAGE_MODEL"),
 		ImageSize:      os.Getenv("IMAGE_SIZE"),
 		VideoModel:     os.Getenv("VIDEO_MODEL"),
+		VideoAudio:     env("VIDEO_AUDIO", "true") != "false",
 		Search:         env("SEARCH", "bing"),
 		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
 		MaxSteps:       envInt("MAX_STEPS", 50),
