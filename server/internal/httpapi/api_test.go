@@ -100,6 +100,11 @@ func (e *env) send(token, botID, text string, atts []string) (int, []sseEvent) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	return readSSE(resp)
+}
+
+// readSSE collects a whole event stream (non-200 responses yield no events).
+func readSSE(resp *http.Response) (int, []sseEvent) {
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return resp.StatusCode, nil
@@ -306,8 +311,30 @@ func TestBusyAndStop(t *testing.T) {
 		t.Fatalf("expected 409 while busy, got %d", code)
 	}
 	_ = ae
+
+	// A client that lost its stream re-attaches: the turn so far is replayed
+	// from user_message, then it follows live until done.
+	attach := func() (int, []sseEvent) {
+		req, _ := http.NewRequest("GET", e.srv.URL+"/api/bots/"+b.ID+"/stream", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readSSE(resp)
+	}
+	attached := make(chan []sseEvent)
+	go func() { _, evs := attach(); attached <- evs }()
+	time.Sleep(50 * time.Millisecond)
+
 	e.do("POST", "/api/bots/"+b.ID+"/stop", tok, nil, nil)
 	evs := <-done
+	if re := <-attached; len(re) < 3 || re[0].name != "user_message" || re[len(re)-1].name != "done" {
+		t.Fatalf("attached stream: %v", re)
+	}
+	if code, _ := attach(); code != 204 {
+		t.Fatalf("attach when idle: %d", code)
+	}
 	last := evs[len(evs)-1]
 	if last.name != "done" {
 		t.Fatalf("last event %s", last.name)

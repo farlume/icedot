@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.icedot.shared.ApiException
 import dev.icedot.shared.Attachment
+import dev.icedot.shared.ErrorCode
 import dev.icedot.shared.Message
 import dev.icedot.shared.MessageStatus
 import dev.icedot.shared.Role
@@ -42,16 +43,16 @@ class ChatController(
     val pending = mutableStateListOf<Attachment>()
     var uploading by mutableStateOf(false)
         private set
-    /** Waiting for a turn we lost the stream of (reconnect / reopened chat). */
-    var polling by mutableStateOf(false)
+    /** Re-attached to a turn whose stream we lost (network blip / reopened chat). */
+    var following by mutableStateOf(false)
         private set
-    /** A turn is in progress, whether we hold its stream or are polling. */
-    val active: Boolean get() = streaming || polling
+    /** A turn is in progress and we are receiving its events. */
+    val active: Boolean get() = streaming || following
     /** Tools currently running, by tool call id (only known while streaming). */
     val running = mutableStateMapOf<String, RunningTool>()
 
     private var sendJob: Job? = null
-    private var pollJob: Job? = null
+    private var followJob: Job? = null
     private var localSeq = 0
 
     private val api get() = app.api
@@ -60,7 +61,7 @@ class ChatController(
         scope.launch {
             reloadLatest()
             loading = false
-            if (messages.any { it.status == MessageStatus.STREAMING } || app.bot(botId)?.busy == true) pollUntilIdle()
+            follow() // cheap when idle: the server answers 204 at once
         }
     }
 
@@ -135,7 +136,7 @@ class ChatController(
         pending.removeAll { it.id == id }
     }
 
-    val canSend: Boolean get() = !streaming && !uploading && (input.isNotBlank() || pending.isNotEmpty())
+    val canSend: Boolean get() = !active && !uploading && (input.isNotBlank() || pending.isNotEmpty())
 
     fun send() {
         if (!canSend) return
@@ -146,34 +147,18 @@ class ChatController(
         input = ""
         pending.clear()
         streaming = true
-        pollJob?.cancel()
+        followJob?.cancel()
         sendJob = scope.launch {
             var sawDone = false
             try {
                 api.send(botId, text, attachments.map { it.id }).collect { ev ->
-                    when (ev) {
-                        is StreamEvent.UserMessage -> {
-                            messages.removeAll { it.id == localId }
-                            upsert(ev.message)
-                        }
-                        is StreamEvent.AssistantStart -> upsert(ev.message)
-                        is StreamEvent.TextDelta -> update(ev.messageId) { it.copy(text = it.text + ev.delta) }
-                        is StreamEvent.ToolCallEvent -> update(ev.messageId) { it.copy(toolCalls = it.toolCalls + ev.toolCall) }
-                        is StreamEvent.AssistantEnd -> upsert(ev.message)
-                        is StreamEvent.ToolStart -> running[ev.toolCallId] = RunningTool(TimeSource.Monotonic.markNow(), ev.limitMs)
-                        is StreamEvent.ToolResult -> {
-                            ev.message.toolCallId?.let { running.remove(it) }
-                            upsert(ev.message)
-                        }
-                        // "cancelled" is the user's own stop; the message already shows 已停止.
-                        is StreamEvent.Error -> if (ev.code != "cancelled") app.toast = ApiException(ev.code, ev.message).userMessage()
-                        StreamEvent.Done -> sawDone = true
-                    }
+                    if (ev is StreamEvent.UserMessage) messages.removeAll { it.id == localId }
+                    if (apply(ev)) sawDone = true
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                app.report(e)
+                if (e.code != ErrorCode.NETWORK || messages.any { it.id == localId }) app.report(e)
             } finally {
                 streaming = false
                 running.clear()
@@ -190,28 +175,83 @@ class ChatController(
                     runCatching { api.markRead(botId) }
                     app.markReadLocally(botId)
                 }
-                else -> {
-                    // 断线：服务端仍在继续，重新拉取并等待完成。
-                    reloadLatest()
-                    pollUntilIdle()
-                }
+                else -> follow() // 断线：服务端仍在继续，接回这一轮
             }
         }
     }
 
-    private fun pollUntilIdle() {
-        pollJob?.cancel()
-        pollJob = scope.launch {
-            polling = true
-            try { repeat(90) {
-                delay(2_000)
-                if (!reloadLatest()) return@launch
-                if (messages.none { it.status == MessageStatus.STREAMING }) {
-                    runCatching { api.markRead(botId) }
+    /**
+     * Applies one turn event to the message list; returns true on Done.
+     * A replayed turn (after [follow]) starts with UserMessage: everything
+     * after it is dropped first and rebuilt from the replay, so deltas are
+     * never applied twice.
+     */
+    private fun apply(ev: StreamEvent, replay: Boolean = false): Boolean {
+        when (ev) {
+            is StreamEvent.UserMessage -> {
+                if (replay) {
+                    messages.removeAll { !it.id.startsWith("~") && it.id > ev.message.id }
+                    running.clear()
+                }
+                upsert(ev.message)
+            }
+            is StreamEvent.AssistantStart -> upsert(ev.message)
+            is StreamEvent.TextDelta -> update(ev.messageId) { it.copy(text = it.text + ev.delta) }
+            is StreamEvent.ToolCallEvent -> update(ev.messageId) { it.copy(toolCalls = it.toolCalls + ev.toolCall) }
+            is StreamEvent.AssistantEnd -> upsert(ev.message)
+            is StreamEvent.ToolStart -> running[ev.toolCallId] = RunningTool(TimeSource.Monotonic.markNow(), ev.limitMs)
+            is StreamEvent.ToolResult -> {
+                ev.message.toolCallId?.let { running.remove(it) }
+                upsert(ev.message)
+            }
+            // "cancelled" is the user's own stop; the message already shows 已停止.
+            is StreamEvent.Error -> if (ev.code != "cancelled" && !replay) app.toast = ApiException(ev.code, ev.message).userMessage()
+            StreamEvent.Done -> return true
+        }
+        return false
+    }
+
+    /**
+     * Re-attaches to the bot's running turn and follows it to the end,
+     * reconnecting after network drops. Returns at once when nothing runs.
+     */
+    private fun follow() {
+        followJob?.cancel()
+        followJob = scope.launch {
+            var backoff = 1_000L
+            while (true) {
+                var gotEvents = false
+                var sawDone = false
+                try {
+                    api.attach(botId).collect { ev ->
+                        if (!gotEvents) following = true
+                        gotEvents = true
+                        if (apply(ev, replay = true)) sawDone = true
+                    }
+                } catch (e: CancellationException) {
+                    following = false
+                    throw e
+                } catch (e: ApiException) {
+                    if (e.code != ErrorCode.NETWORK) {
+                        following = false
+                        app.report(e)
+                        return@launch
+                    }
+                    following = true // still believe a turn may be running; retry
+                }
+                if (!gotEvents || sawDone) {
+                    // Idle (204) or finished: make sure we show the final state.
+                    following = false
+                    running.clear()
+                    if (sawDone || messages.any { it.status == MessageStatus.STREAMING }) reloadLatest()
+                    if (sawDone) {
+                        runCatching { api.markRead(botId) }
+                        app.markReadLocally(botId)
+                    }
                     return@launch
                 }
-            } } finally {
-                polling = false
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(10_000)
             }
         }
     }

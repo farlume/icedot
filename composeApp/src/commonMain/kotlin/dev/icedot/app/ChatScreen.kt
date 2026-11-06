@@ -373,7 +373,7 @@ private fun InputBar(api: dev.icedot.shared.IcedotApi, chat: ChatController, bot
                 .padding(6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            RoundIcon(Icons.Outlined.Add, "添加图片", Palette.Chip, Palette.Ink, enabled = !chat.uploading && !chat.streaming, onClick = onPick)
+            RoundIcon(Icons.Outlined.Add, "添加图片", Palette.Chip, Palette.Ink, enabled = !chat.uploading && !chat.active, onClick = onPick)
             BasicTextField(
                 value = chat.input,
                 onValueChange = { chat.input = it },
@@ -390,7 +390,7 @@ private fun InputBar(api: dev.icedot.shared.IcedotApi, chat: ChatController, bot
                     }
                 },
             )
-            if (chat.streaming) {
+            if (chat.active) {
                 RoundIcon(Icons.Outlined.Stop, "停止", Palette.Ink, Color.White) { chat.stop() }
             } else {
                 RoundIcon(Icons.Outlined.ArrowUpward, "发送", if (chat.canSend) Palette.Ink else Palette.Chip, if (chat.canSend) Color.White else Palette.Faint, enabled = chat.canSend) { chat.send() }

@@ -18,6 +18,8 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.HttpStatement
+import io.ktor.client.request.prepareGet
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
@@ -169,17 +171,36 @@ class IcedotApi(
      * 发送消息并以 Flow 返回 SSE 事件。HTTP 错误（如 409 bot_busy）以 [ApiException] 抛出。
      * 收集方取消只断开连接，服务端的回复会继续。
      */
-    fun send(botId: String, text: String, attachmentIds: List<String> = emptyList()): Flow<StreamEvent> = flow {
-        val statement = try {
-            http.preparePost(url("/api/bots/$botId/messages")) {
-                auth()
-                header(HttpHeaders.Accept, "text/event-stream")
-                jsonBody(SendMessageRequest.serializer(), SendMessageRequest(text, attachmentIds))
-                timeout {
-                    requestTimeoutMillis = Long.MAX_VALUE
-                    socketTimeoutMillis = 120_000
-                }
+    fun send(botId: String, text: String, attachmentIds: List<String> = emptyList()): Flow<StreamEvent> = sse {
+        http.preparePost(url("/api/bots/$botId/messages")) {
+            auth()
+            header(HttpHeaders.Accept, "text/event-stream")
+            jsonBody(SendMessageRequest.serializer(), SendMessageRequest(text, attachmentIds))
+            timeout {
+                requestTimeoutMillis = Long.MAX_VALUE
+                socketTimeoutMillis = 120_000
             }
+        }
+    }
+
+    /**
+     * 重新接上 bot 正在进行的这一轮：先重放这一轮至今的事件（以 UserMessage 开头），
+     * 然后实时继续，直到 Done。没有进行中的回复时立即结束、不产出事件。
+     */
+    fun attach(botId: String): Flow<StreamEvent> = sse {
+        http.prepareGet(url("/api/bots/$botId/stream")) {
+            auth()
+            header(HttpHeaders.Accept, "text/event-stream")
+            timeout {
+                requestTimeoutMillis = Long.MAX_VALUE
+                socketTimeoutMillis = 120_000
+            }
+        }
+    }
+
+    private fun sse(prepare: suspend () -> HttpStatement): Flow<StreamEvent> = flow {
+        val statement = try {
+            prepare()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -188,6 +209,7 @@ class IcedotApi(
         try {
             statement.execute { response ->
                 if (!response.status.isSuccess()) throw parseApiError(response.status.value, response.bodyAsText())
+                if (response.status.value == 204) return@execute
                 val channel = response.bodyAsChannel()
                 val parser = SseParser()
                 while (true) {

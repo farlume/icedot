@@ -140,6 +140,20 @@ func (r *Runner) Busy(botID string) bool {
 	return ok
 }
 
+// Attach subscribes to the bot's running turn, replaying its events so far
+// (starting with user_message), so a client that lost its stream can rebuild
+// the turn and follow it live. ok is false when no turn is running.
+func (r *Runner) Attach(botID string) (events <-chan Event, unsub func(), ok bool) {
+	r.mu.Lock()
+	t := r.turns[botID]
+	r.mu.Unlock()
+	if t == nil {
+		return nil, nil, false
+	}
+	ch, un := t.subscribe()
+	return ch, un, true
+}
+
 // Stop cancels the running turn of a bot, if any.
 func (r *Runner) Stop(botID string) {
 	r.mu.Lock()

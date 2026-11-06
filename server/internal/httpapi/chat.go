@@ -78,6 +78,22 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	s.streamEvents(w, r, events)
 }
 
+// attachStream re-joins the bot's running turn: the turn's events so far are
+// replayed, then it continues live. 204 when no turn is running.
+func (s *Server) attachStream(w http.ResponseWriter, r *http.Request) {
+	b := s.loadBot(w, r)
+	if b == nil {
+		return
+	}
+	events, unsub, ok := s.runner.Attach(b.ID)
+	if !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	defer unsub()
+	s.streamEvents(w, r, events)
+}
+
 // streamEvents writes turn events as SSE until the turn ends or the client
 // goes away. Disconnecting does not cancel the turn.
 func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, events <-chan agent.Event) {

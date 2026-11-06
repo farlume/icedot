@@ -44,6 +44,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/bots/{id}/messages", s.auth(s.listMessages))
 	mux.HandleFunc("POST /api/bots/{id}/messages", s.auth(s.sendMessage))
+	mux.HandleFunc("GET /api/bots/{id}/stream", s.auth(s.attachStream))
 	mux.HandleFunc("POST /api/bots/{id}/stop", s.auth(s.stop))
 	mux.HandleFunc("POST /api/bots/{id}/read", s.auth(s.markRead))
 	mux.HandleFunc("GET /api/bots/{id}/search", s.auth(s.searchBot))
