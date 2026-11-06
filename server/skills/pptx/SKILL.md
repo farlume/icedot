@@ -1,7 +1,9 @@
 ---
 name: pptx
-title: PPT 演示文稿
 description: 制作 PowerPoint 演示文稿（.pptx）：汇报、方案、课件、路演、总结等，包含封面、章节页、要点、双栏对比、数据卡片、表格、图表和引用。用户要"PPT"、"幻灯片"、"演示文稿"、"做个 deck"时使用。
+compatibility: 需要 icedot 工作区：run_command 沙箱（Python 3.12 + python-pptx、LibreOffice、中文字体）、write_file、deliver_file。
+metadata:
+  title: PPT 演示文稿
 ---
 # PPT 演示文稿
 
@@ -13,7 +15,7 @@ description: 制作 PowerPoint 演示文稿（.pptx）：汇报、方案、课�
 3. 用 write_file 写 `deck/<名称>.json`（格式见下）。
 4. 运行：
    ```bash
-   python /skills/pptx/scripts/build_pptx.py deck/<名称>.json out/<名称>.pptx
+   python <技能目录>/scripts/build_pptx.py deck/<名称>.json out/<名称>.pptx
    ```
    脚本会打印每页摘要和"文字过多"等警告；有警告时精简文字后重新生成。
 5. 用 deliver_file 交付：`path="out/<名称>.pptx"`。回复里列出页面大纲（每页一行）。

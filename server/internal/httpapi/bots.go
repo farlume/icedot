@@ -22,12 +22,25 @@ var (
 // whether a turn is running, and the skills the bot can use.
 func (s *Server) withBusy(b *store.Bot) *store.Bot {
 	b.Busy = s.runner.Busy(b.ID)
-	b.Skills = skills.Names(s.runner.Skills().Resolve(b.EnabledSkills))
+	b.Skills = skills.Names(s.runner.Skills().For(b.UserID).Resolve(b.EnabledSkills))
 	return b
 }
 
 func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"skills": s.runner.Skills().All()})
+	writeJSON(w, http.StatusOK, map[string]any{"skills": s.runner.Skills().For(currentUser(r).ID).All()})
+}
+
+// deleteSkill uninstalls one of the user's own skills.
+func (s *Server) deleteSkill(w http.ResponseWriter, r *http.Request) {
+	err := s.runner.Skills().Remove(currentUser(r).ID, r.PathValue("name"))
+	switch {
+	case errors.Is(err, skills.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "技能不存在")
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // loadBot resolves {id} for the current user, writing 404 on miss.
@@ -137,7 +150,7 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if msg := body.validate(true, s.runner.Skills()); msg != "" {
+	if msg := body.validate(true, s.runner.Skills().For(currentUser(r).ID)); msg != "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
@@ -165,7 +178,7 @@ func (s *Server) updateBot(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if msg := body.validate(false, s.runner.Skills()); msg != "" {
+	if msg := body.validate(false, s.runner.Skills().For(currentUser(r).ID)); msg != "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}

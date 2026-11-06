@@ -129,6 +129,8 @@ class IcedotApi(
 
     suspend fun skills(): List<Skill> = call(SkillsResponse.serializer()) { http.get(url("/api/skills")) { auth() } }.skills
 
+    suspend fun deleteSkill(name: String) = callUnit { http.delete(url("/api/skills/$name")) { auth() } }
+
     suspend fun deleteBot(id: String) = callUnit { http.delete(url("/api/bots/$id")) { auth() } }
 
     // ---- 会话 ----

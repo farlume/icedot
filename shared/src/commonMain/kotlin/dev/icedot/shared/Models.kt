@@ -169,13 +169,18 @@ data class Skill(
     val name: String,
     val title: String = "",
     val description: String = "",
+    /** "builtin" (comes with the server) or "user" (installed by one of the user's bots). */
+    val source: String = "builtin",
 ) {
     val displayTitle: String get() = title.ifBlank { name }
+    val installed: Boolean get() = source == "user"
 
     /** First sentence of the description: what it does, without the "use when…" hints meant for the model. */
     val summary: String get() {
-        val i = description.indexOf('。')
-        return if (i in 0 until description.lastIndex) description.substring(0, i + 1) else description
+        val zh = description.indexOf('。').takeIf { it >= 0 }?.plus(1)
+        val en = description.indexOf(". ").takeIf { it >= 0 }?.plus(1)
+        val end = listOfNotNull(zh, en).minOrNull() ?: return description
+        return if (end < description.length) description.substring(0, end) else description
     }
 }
 

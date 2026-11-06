@@ -16,7 +16,9 @@ import (
 
 // Sandbox is the subset of *sandbox.Docker the agent uses (faked in tests).
 type Sandbox interface {
-	Run(ctx context.Context, botID, command string, timeout time.Duration) (*sandbox.Result, error)
+	// Run executes a command in the bot's workspace; the user's installed
+	// skills are mounted alongside the built-in ones.
+	Run(ctx context.Context, userID, botID, command string, timeout time.Duration) (*sandbox.Result, error)
 	WriteFile(botID, rel string, data []byte) (string, error)
 	ReadFile(botID, rel string) ([]byte, string, error)
 	List(botID string, limit int) ([]string, error)
@@ -54,7 +56,7 @@ func (r *Runner) workspaceTools() []tool {
 				if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.Command) == "" {
 					return ToolResult{}, errors.New("command 不能为空")
 				}
-				res, err := sb.Run(ctx, env.bot.ID, a.Command, time.Duration(a.TimeoutSeconds)*time.Second)
+				res, err := sb.Run(ctx, env.bot.UserID, env.bot.ID, a.Command, time.Duration(a.TimeoutSeconds)*time.Second)
 				if err != nil {
 					return ToolResult{}, err
 				}

@@ -91,9 +91,7 @@ func (r *Runner) tools(bot *store.Bot) []tool {
 			},
 		},
 	}
-	if len(r.opts.Skills.Resolve(bot.EnabledSkills)) > 0 {
-		ts = append(ts, r.skillTools()...)
-	}
+	ts = append(ts, r.skillTools()...)
 	if r.images != nil {
 		ts = append(ts, tool{
 			name:        "generate_image",

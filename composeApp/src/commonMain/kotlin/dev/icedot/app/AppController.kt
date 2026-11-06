@@ -144,6 +144,18 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
         }
     }
 
+    fun deleteSkill(name: String) {
+        scope.launch {
+            try {
+                api.deleteSkill(name)
+                skills = skills?.filterNot { it.name == name }
+                toast = "已删除技能"
+            } catch (e: ApiException) {
+                report(e)
+            }
+        }
+    }
+
     fun skillTitle(name: String): String = skills?.firstOrNull { it.name == name }?.displayTitle ?: name
 
     fun upsertBot(bot: Bot) {

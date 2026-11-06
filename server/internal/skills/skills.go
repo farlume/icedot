@@ -1,12 +1,14 @@
-// Package skills loads instruction packages ("skills") from a directory.
+// Package skills loads instruction packages ("skills") in the open Agent
+// Skills format (https://agentskills.io/specification).
 //
-// Each skill is a folder holding a SKILL.md whose front matter gives at least
-// a name and a description:
+// Each skill is a folder holding a SKILL.md whose YAML front matter gives at
+// least a name (equal to the folder name) and a description:
 //
 //	---
 //	name: travel-planner
-//	title: 旅行规划
 //	description: 规划多日行程……什么时候该用这个技能
+//	metadata:
+//	  title: 旅行规划   # icedot's display name (optional)
 //	---
 //	# 正文：具体步骤、格式要求……
 //
@@ -17,7 +19,6 @@
 package skills
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -28,17 +29,28 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Skill is one loaded skill.
 type Skill struct {
-	Name        string   `json:"name"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Body        string   `json:"-"`
-	Files       []string `json:"-"` // other text files, slash-separated, relative to the skill folder
-	dir         string
+	Name          string   `json:"name"`
+	Title         string   `json:"title"`
+	Description   string   `json:"description"`
+	Source        string   `json:"source"` // "builtin" or "user" (installed by the user's bots)
+	License       string   `json:"license,omitempty"`
+	Compatibility string   `json:"compatibility,omitempty"`
+	Body          string   `json:"-"`
+	Files         []string `json:"-"` // other text files, slash-separated, relative to the skill folder
+	dir           string
+	mount         string // where the skills root appears in the sandbox, e.g. /skills
 }
+
+const (
+	SourceBuiltin = "builtin"
+	SourceUser    = "user"
+)
 
 // Registry is an immutable set of skills, sorted by name.
 type Registry struct {
@@ -52,7 +64,8 @@ const (
 )
 
 var (
-	reName      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	// Spec: 1-64 chars, a-z 0-9 and single hyphens, no leading/trailing hyphen.
+	reName      = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	ErrNotFound = errors.New("skill not found")
 	textExts    = map[string]bool{".md": true, ".txt": true, ".csv": true, ".json": true, ".yaml": true, ".yml": true,
 		".html": true, ".xml": true, ".py": true, ".js": true, ".ts": true, ".go": true, ".sql": true, ".sh": true, ".toml": true}
@@ -65,6 +78,10 @@ func Empty() *Registry { return &Registry{byName: map[string]*Skill{}} }
 // registry; a broken skill is reported in errs and skipped, so one bad file
 // does not take the others down.
 func Load(dir string) (reg *Registry, errs []error) {
+	return load(dir, SourceBuiltin, "/skills")
+}
+
+func load(dir, source, mount string) (reg *Registry, errs []error) {
 	reg = Empty()
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -78,6 +95,9 @@ func Load(dir string) (reg *Registry, errs []error) {
 			continue
 		}
 		s, err := loadOne(filepath.Join(dir, e.Name()))
+		if err == nil {
+			s.Source, s.mount = source, mount
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("skill %s: %w", e.Name(), err))
 			continue
@@ -102,15 +122,22 @@ func loadOne(dir string) (*Skill, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Skill{Name: meta["name"], Title: meta["title"], Description: meta["description"], Body: strings.TrimSpace(body), dir: dir}
+	s := &Skill{
+		Name: meta.Name, Description: strings.TrimSpace(meta.Description),
+		License: meta.License, Compatibility: meta.Compatibility,
+		Body: strings.TrimSpace(body), dir: dir,
+	}
+	if t, ok := meta.Metadata["title"].(string); ok {
+		s.Title = strings.TrimSpace(t)
+	}
+	if s.Title == "" {
+		s.Title = meta.Title // pre-spec icedot skills put it at the top level
+	}
 	if s.Name == "" {
 		s.Name = filepath.Base(dir)
 	}
-	if !reName.MatchString(s.Name) {
-		return nil, fmt.Errorf("invalid name %q (lowercase letters, digits and dashes)", s.Name)
-	}
-	if s.Description == "" {
-		return nil, errors.New("description is required")
+	if err := checkMeta(s); err != nil {
+		return nil, err
 	}
 	if s.Title == "" {
 		s.Title = s.Name
@@ -142,44 +169,57 @@ func loadOne(dir string) (*Skill, error) {
 	return s, nil
 }
 
-// parseFrontMatter reads a leading "---" block of "key: value" lines. Values
-// may be quoted; a value of ">" or "|" folds the following indented lines.
-func parseFrontMatter(src string) (map[string]string, string, error) {
+// frontMatter is the SKILL.md header (Agent Skills spec fields plus the
+// legacy top-level "title").
+type frontMatter struct {
+	Name          string         `yaml:"name"`
+	Description   string         `yaml:"description"`
+	License       string         `yaml:"license"`
+	Compatibility string         `yaml:"compatibility"`
+	Metadata      map[string]any `yaml:"metadata"`
+	Title         string         `yaml:"title"`
+}
+
+// parseFrontMatter splits SKILL.md into its YAML header and Markdown body.
+func parseFrontMatter(src string) (frontMatter, string, error) {
+	var fm frontMatter
 	src = strings.TrimPrefix(strings.ReplaceAll(src, "\r\n", "\n"), "\ufeff")
 	if !strings.HasPrefix(src, "---\n") {
-		return nil, "", errors.New("SKILL.md must start with a --- front matter block")
+		return fm, "", errors.New("SKILL.md must start with a --- front matter block")
 	}
-	rest := src[4:]
+	rest := "\n" + src[4:] // so an empty header ("---\n---") is found too
 	end := strings.Index(rest, "\n---")
 	if end < 0 {
-		return nil, "", errors.New("unterminated front matter")
+		return fm, "", errors.New("unterminated front matter")
 	}
 	head, body := rest[:end], rest[end+4:]
-	body = strings.TrimPrefix(body, "\n")
-	meta := map[string]string{}
-	var foldKey string
-	sc := bufio.NewScanner(strings.NewReader(head))
-	for sc.Scan() {
-		line := sc.Text()
-		if foldKey != "" && (strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")) {
-			meta[foldKey] = strings.TrimSpace(meta[foldKey] + " " + strings.TrimSpace(line))
-			continue
-		}
-		foldKey = ""
-		k, v, ok := strings.Cut(line, ":")
-		if !ok || strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
-		}
-		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-		if v == ">" || v == "|" || v == ">-" || v == "|-" {
-			foldKey, v = k, ""
-		}
-		if len(v) >= 2 && (v[0] == '"' && v[len(v)-1] == '"' || v[0] == '\'' && v[len(v)-1] == '\'') {
-			v = v[1 : len(v)-1]
-		}
-		meta[k] = v
+	if err := yaml.Unmarshal([]byte(head), &fm); err != nil {
+		return fm, "", fmt.Errorf("front matter: %w", err)
 	}
-	return meta, body, nil
+	// Drop the rest of the closing "---" line.
+	if i := strings.IndexByte(body, '\n'); i >= 0 && strings.TrimSpace(body[:i]) == "" {
+		body = body[i+1:]
+	} else if strings.TrimSpace(body) == "" {
+		body = ""
+	}
+	return fm, body, nil
+}
+
+// checkMeta applies the spec's limits on name, description and compatibility.
+func checkMeta(s *Skill) error {
+	if len(s.Name) > 64 || !reName.MatchString(s.Name) {
+		return fmt.Errorf("invalid name %q (1-64 lowercase letters, digits and single hyphens)", s.Name)
+	}
+	if s.Description == "" {
+		return errors.New("description is required")
+	}
+	if n := utf8.RuneCountInString(s.Description); n > 1024 {
+		return fmt.Errorf("description is %d characters (max 1024)", n)
+	}
+	if n := utf8.RuneCountInString(s.Compatibility); n > 500 {
+		return fmt.Errorf("compatibility is %d characters (max 500)", n)
+	}
+	return nil
 }
 
 // All returns every skill, sorted by name.
@@ -241,6 +281,17 @@ func (s *Skill) ReadFile(rel string) (string, error) {
 	return string(b), nil
 }
 
-// Folder is the skill's directory name under the skills root (where its
-// scripts appear inside the sandbox: /skills/<Folder>).
+// Folder is the skill's directory name under its skills root.
 func (s *Skill) Folder() string { return filepath.Base(s.dir) }
+
+// Root is where the skill's folder appears inside the sandbox, e.g. /skills/pdf.
+func (s *Skill) Root() string {
+	m := s.mount
+	if m == "" {
+		m = "/skills"
+	}
+	return m + "/" + s.Folder()
+}
+
+// Dir is the skill's folder on the host.
+func (s *Skill) Dir() string { return s.dir }

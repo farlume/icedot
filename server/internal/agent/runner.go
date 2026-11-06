@@ -30,7 +30,7 @@ type Options struct {
 	ContextTokens int
 	MaxSteps      int
 	TurnTimeout   time.Duration // wall-clock limit of one turn; 0 = 10 minutes
-	Skills        *skills.Registry
+	Skills        *skills.Library
 	// Sandbox, when set, gives bots a workspace and the run_command,
 	// write_file and read_file tools; skill scripts run there.
 	Sandbox Sandbox
@@ -60,7 +60,7 @@ func NewRunner(st *store.Store, fs *files.Service, p llm.Provider, img llm.Image
 		opts.TurnTimeout = 10 * time.Minute
 	}
 	if opts.Skills == nil {
-		opts.Skills = skills.Empty()
+		opts.Skills = skills.NewLibrary(nil, "")
 	}
 	return &Runner{store: st, files: fs, provider: p, images: img, opts: opts, log: log, turns: map[string]*turn{}}
 }
@@ -75,7 +75,7 @@ func (r *Runner) ForgetBot(botID string) {
 }
 
 // Skills is the skill registry the runner was built with.
-func (r *Runner) Skills() *skills.Registry { return r.opts.Skills }
+func (r *Runner) Skills() *skills.Library { return r.opts.Skills }
 
 // turn fans events out to any number of subscribers and keeps a replay log,
 // so a client that reconnects mid-turn can still catch up.
@@ -434,7 +434,7 @@ func (r *Runner) buildContext(ctx context.Context, bot *store.Bot) ([]llm.Messag
 	if r.opts.Sandbox != nil {
 		sys.WriteString(r.workspaceSection(bot.ID))
 	}
-	if list := r.opts.Skills.Resolve(fresh.EnabledSkills); len(list) > 0 {
+	if list := r.opts.Skills.For(bot.UserID).Resolve(fresh.EnabledSkills); len(list) > 0 {
 		sys.WriteString("\n\n# 技能\n用户的请求与下面某个技能相符时，先调用 load_skill 读取它的完整说明，再严格按说明完成任务；不相符就不要加载。同一个技能在本会话里已经加载过且说明还在上文中时，不必重复加载。\n")
 		for _, sk := range list {
 			fmt.Fprintf(&sys, "- %s（%s）：%s\n", sk.Name, sk.Title, sk.Description)

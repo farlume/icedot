@@ -33,7 +33,7 @@ func TestRunAndIsolation(t *testing.T) {
 	if _, err := d.WriteFile("b1", "in/a.txt", []byte("你好")); err != nil {
 		t.Fatal(err)
 	}
-	res, err := d.Run(ctx, "b1", "cat in/a.txt && python /skills/demo/hello.py && id -u && echo out > made.txt", 0)
+	res, err := d.Run(ctx, "", "b1", "cat in/a.txt && python /skills/demo/hello.py && id -u && echo out > made.txt", 0)
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("run: %+v %v", res, err)
 	}
@@ -47,19 +47,19 @@ func TestRunAndIsolation(t *testing.T) {
 	}
 
 	// Skills are read-only, the root fs is read-only, and there is no network.
-	res, _ = d.Run(ctx, "b1", "touch /skills/demo/x 2>&1; touch /etc/x 2>&1; python -c \"import urllib.request; urllib.request.urlopen('http://1.1.1.1', timeout=3)\" 2>&1 | tail -1", 0)
+	res, _ = d.Run(ctx, "", "b1", "touch /skills/demo/x 2>&1; touch /etc/x 2>&1; python -c \"import urllib.request; urllib.request.urlopen('http://1.1.1.1', timeout=3)\" 2>&1 | tail -1", 0)
 	if strings.Count(res.Output, "Read-only file system") < 2 || !strings.Contains(strings.ToLower(res.Output), "error") {
 		t.Fatalf("isolation: %s", res.Output)
 	}
 
 	// Workspaces are per bot.
-	res, _ = d.Run(ctx, "b2", "ls", 0)
+	res, _ = d.Run(ctx, "", "b2", "ls", 0)
 	if strings.Contains(res.Output, "made.txt") {
 		t.Fatal("workspace leaked across bots")
 	}
 
 	// Non-zero exit codes come back as results, not errors.
-	res, err = d.Run(ctx, "b1", "exit 3", 0)
+	res, err = d.Run(ctx, "", "b1", "exit 3", 0)
 	if err != nil || res.ExitCode != 3 {
 		t.Fatalf("exit code: %+v %v", res, err)
 	}
@@ -67,7 +67,7 @@ func TestRunAndIsolation(t *testing.T) {
 
 func TestTimeoutKillsContainer(t *testing.T) {
 	d := newTest(t)
-	res, err := d.Run(context.Background(), "b1", "sleep 30", 2*time.Second)
+	res, err := d.Run(context.Background(), "", "b1", "sleep 30", 2*time.Second)
 	if err != nil || !res.TimedOut {
 		t.Fatalf("want timeout: %+v %v", res, err)
 	}

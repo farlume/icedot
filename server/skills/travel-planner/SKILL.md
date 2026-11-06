@@ -1,7 +1,8 @@
 ---
 name: travel-planner
-title: 旅行规划
 description: 为用户规划一次多日或周末出行，产出按天排好的行程、交通住宿建议和预算。用户提到"去 XX 玩几天"、"帮我排行程"、"旅行攻略"时使用。
+metadata:
+  title: 旅行规划
 ---
 # 旅行规划
 

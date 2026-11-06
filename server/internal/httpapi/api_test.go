@@ -456,7 +456,7 @@ func TestBotSkills(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, n, "SKILL.md"), []byte("---\ntitle: T-"+n+"\ndescription: d\n---\nbody"), 0o644)
 	}
 	reg, _ := skills.Load(dir)
-	e := newEnvWith(t, llm.Fake{}, agent.Options{Skills: reg})
+	e := newEnvWith(t, llm.Fake{}, agent.Options{Skills: skills.NewLibrary(reg, filepath.Join(t.TempDir(), "user-skills"))})
 	tok := e.register("skiller")
 
 	var list struct {

@@ -50,4 +50,4 @@ docker build -t icedot-sandbox:1 server/sandbox \
 
 镜像内有 Python 3.12（weasyprint、python-pptx、python-docx、openpyxl、matplotlib、pandas、pypdf 等）和 Noto CJK 字体。工作区在 `$ICEDOT_DATA_DIR/workspaces/<bot id>`。
 
-内置技能：`pdf`（Markdown → PDF）、`pptx`（JSON → PPT）、`travel-planner`、`weekly-report`、`meeting-minutes`。新增技能：在 `skills/` 下建目录写 `SKILL.md`（可带脚本），重启服务即可。
+内置技能：`pdf`（Markdown → PDF）、`pptx`（JSON → PPT）、`travel-planner`、`weekly-report`、`meeting-minutes`。新增内置技能：在 `skills/` 下建目录写符合 Agent Skills 规范的 `SKILL.md`（可带 `scripts/` 等），重启服务即可。用户也可以在对话里让 bot 自己安装技能（GitHub 地址，或让 bot 自己写），装在 `$ICEDOT_DATA_DIR/skills/<用户>/` 下，见 docs/api.md「技能」。

@@ -25,14 +25,17 @@ import (
 )
 
 type Config struct {
-	Image     string        // e.g. icedot-sandbox:1
-	Docker    string        // docker binary; default "docker"
-	Root      string        // host dir holding one workspace per bot
-	SkillsDir string        // host dir mounted read-only at /skills; may be empty
-	Network   bool          // allow outbound network
-	Timeout   time.Duration // default and max per command
-	Memory    string        // e.g. "1g"
-	CPUs      string        // e.g. "1"
+	Image     string // e.g. icedot-sandbox:1
+	Docker    string // docker binary; default "docker"
+	Root      string // host dir holding one workspace per bot
+	SkillsDir string // host dir mounted read-only at /skills; may be empty
+	// UserSkillsRoot holds <userID>/<skill>/ folders; a user's folder is
+	// mounted read-only at /user-skills. May be empty.
+	UserSkillsRoot string
+	Network        bool          // allow outbound network
+	Timeout        time.Duration // default and max per command
+	Memory         string        // e.g. "1g"
+	CPUs           string        // e.g. "1"
 }
 
 type Docker struct {
@@ -65,6 +68,11 @@ func New(ctx context.Context, cfg Config) (*Docker, error) {
 	cfg.Root = root
 	if cfg.SkillsDir != "" {
 		if cfg.SkillsDir, err = filepath.Abs(cfg.SkillsDir); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.UserSkillsRoot != "" {
+		if cfg.UserSkillsRoot, err = filepath.Abs(cfg.UserSkillsRoot); err != nil {
 			return nil, err
 		}
 	}
@@ -107,7 +115,7 @@ type Result struct {
 }
 
 // Run executes a shell command in the bot's workspace.
-func (d *Docker) Run(ctx context.Context, botID, command string, timeout time.Duration) (*Result, error) {
+func (d *Docker) Run(ctx context.Context, userID, botID, command string, timeout time.Duration) (*Result, error) {
 	ws, err := d.Workspace(botID)
 	if err != nil {
 		return nil, err
@@ -130,6 +138,11 @@ func (d *Docker) Run(ctx context.Context, botID, command string, timeout time.Du
 	if d.cfg.SkillsDir != "" {
 		if _, err := os.Stat(d.cfg.SkillsDir); err == nil {
 			args = append(args, "-v", d.cfg.SkillsDir+":/skills:ro")
+		}
+	}
+	if d.cfg.UserSkillsRoot != "" && userID != "" && !strings.ContainsAny(userID, `/\.`) {
+		if dir := filepath.Join(d.cfg.UserSkillsRoot, userID); isDir(dir) {
+			args = append(args, "-v", dir+":/user-skills:ro")
 		}
 	}
 	args = append(args, d.cfg.Image, "bash", "-lc", command)
@@ -297,6 +310,24 @@ func (b *limitedBuffer) String() string {
 		out += strings.ToValidUTF8(string(data[len(data)-tail:]), "")
 	}
 	return out
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// HostPath maps a workspace directory to its host path (for installing a
+// skill a bot wrote in its workspace).
+func (d *Docker) HostPath(botID, rel string) (string, error) {
+	p, rel, err := d.resolve(botID, rel)
+	if err != nil {
+		return "", err
+	}
+	if !isDir(p) {
+		return "", fmt.Errorf("工作区里没有目录 %s", rel)
+	}
+	return p, nil
 }
 
 func randHex(n int) string {

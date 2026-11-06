@@ -64,11 +64,13 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("skills", "dir", cfg.SkillsDir, "loaded", skills.Names(reg.All()))
 
-	opts := agent.Options{ContextTokens: cfg.ContextTokens, MaxSteps: cfg.MaxSteps, TurnTimeout: cfg.TurnTimeout, Skills: reg}
+	userSkills := filepath.Join(cfg.DataDir, "skills")
+	opts := agent.Options{ContextTokens: cfg.ContextTokens, MaxSteps: cfg.MaxSteps, TurnTimeout: cfg.TurnTimeout,
+		Skills: skills.NewLibrary(reg, userSkills)}
 	if cfg.SandboxImage != "off" {
 		sb, err := sandbox.New(context.Background(), sandbox.Config{
 			Image: cfg.SandboxImage, Root: filepath.Join(cfg.DataDir, "workspaces"),
-			SkillsDir: cfg.SkillsDir, Network: cfg.SandboxNetwork,
+			SkillsDir: cfg.SkillsDir, UserSkillsRoot: userSkills, Network: cfg.SandboxNetwork,
 		})
 		if err != nil {
 			log.Warn("sandbox disabled: run_command and script-based skills are unavailable", "err", err)

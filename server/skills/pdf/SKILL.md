@@ -1,7 +1,9 @@
 ---
 name: pdf
-title: PDF 文档
 description: 生成排版精美的 PDF 文档（报告、方案、简历、说明书、讲义等），支持标题层级、表格、代码、引用、图片和中文。用户要"PDF"、"导出成 PDF"、"做一份可打印的文档"时使用；也可用于合并、拆分、提取 PDF 文本。
+compatibility: 需要 icedot 工作区：run_command 沙箱（Python 3.12 + WeasyPrint、中文字体）、write_file、deliver_file。
+metadata:
+  title: PDF 文档
 ---
 # PDF 文档
 
@@ -12,7 +14,7 @@ PDF 由 Markdown 排版生成：先写 Markdown，再用脚本转成 PDF，最�
 2. 用 write_file 写入 `doc/<名称>.md`。
 3. 运行：
    ```bash
-   python /skills/pdf/scripts/md2pdf.py doc/<名称>.md out/<名称>.pdf --title "<文档标题>"
+   python <技能目录>/scripts/md2pdf.py doc/<名称>.md out/<名称>.pdf --title "<文档标题>"
    ```
    常用参数：
    - `--cover`：生成封面页（大标题 + `--subtitle` 副标题 + `--author` 署名 + 日期），适合正式报告、方案。

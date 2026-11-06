@@ -13,6 +13,7 @@ import (
 	"icedot.local/server/internal/llm"
 	"icedot.local/server/internal/sandbox"
 	"icedot.local/server/internal/skills"
+	"icedot.local/server/internal/store"
 )
 
 // fakeSandbox keeps workspace files in memory; "commands" are a tiny script
@@ -22,7 +23,7 @@ type fakeSandbox struct {
 	ran   []string
 }
 
-func (f *fakeSandbox) Run(ctx context.Context, botID, command string, timeout time.Duration) (*sandbox.Result, error) {
+func (f *fakeSandbox) Run(ctx context.Context, userID, botID, command string, timeout time.Duration) (*sandbox.Result, error) {
 	f.ran = append(f.ran, command)
 	if strings.HasPrefix(command, "mkpdf ") {
 		f.files[strings.TrimPrefix(command, "mkpdf ")] = []byte("%PDF-1.7 fake")
@@ -56,7 +57,7 @@ func TestWorkspaceToolsAndBinaryDelivery(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "pdf-folder/SKILL.md"), []byte("---\nname: pdf\ndescription: d\n---\n运行 scripts/md2pdf.py"), 0o644)
 	reg, _ := skills.Load(dir)
 	sb := &fakeSandbox{files: map[string][]byte{}}
-	r, _, bot := newRunner(t, llm.Fake{}, Options{Skills: reg, Sandbox: sb})
+	r, _, bot := newRunner(t, llm.Fake{}, Options{Skills: skills.NewLibrary(reg, ""), Sandbox: sb})
 	ctx := context.Background()
 
 	msgs, _ := r.buildContext(ctx, bot)
@@ -102,7 +103,7 @@ func TestWorkspaceToolsAndBinaryDelivery(t *testing.T) {
 // blockingSandbox's commands run until the turn's context ends.
 type blockingSandbox struct{ fakeSandbox }
 
-func (b *blockingSandbox) Run(ctx context.Context, botID, command string, timeout time.Duration) (*sandbox.Result, error) {
+func (b *blockingSandbox) Run(ctx context.Context, userID, botID, command string, timeout time.Duration) (*sandbox.Result, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -161,5 +162,53 @@ func TestTurnTimeout(t *testing.T) {
 	}
 	if strings.Join(tools, ",") != "timeout,timeout" {
 		t.Fatalf("tool statuses = %v", tools)
+	}
+}
+
+// hostSandbox is a fakeSandbox whose workspace directories exist on disk.
+type hostSandbox struct {
+	fakeSandbox
+	dir string
+}
+
+func (h *hostSandbox) HostPath(botID, rel string) (string, error) {
+	return filepath.Join(h.dir, filepath.FromSlash(rel)), nil
+}
+
+func TestInstallSkillFromWorkspace(t *testing.T) {
+	ws := t.TempDir()
+	os.MkdirAll(filepath.Join(ws, "mine/wc/scripts"), 0o755)
+	os.WriteFile(filepath.Join(ws, "mine/wc/SKILL.md"), []byte("---\nname: wc\ndescription: 数字数\nmetadata:\n  title: 字数统计\n---\n运行 python /workspace/mine/wc/scripts/wc.py"), 0o644)
+	os.WriteFile(filepath.Join(ws, "mine/wc/scripts/wc.py"), []byte("print(1)"), 0o644)
+	sb := &hostSandbox{fakeSandbox{files: map[string][]byte{}}, ws}
+	lib := skills.NewLibrary(nil, t.TempDir())
+	r, st, bot := newRunner(t, llm.Fake{}, Options{Skills: lib, Sandbox: sb})
+	ctx := context.Background()
+
+	// A bot with an explicit (empty) list gets the new skill switched on.
+	none := []string{}
+	st.UpdateBot(ctx, bot.UserID, bot.ID, store.BotPatch{Skills: &none})
+	byName := map[string]tool{}
+	for _, tl := range r.tools(bot) {
+		byName[tl.name] = tl
+	}
+	env := toolEnv{userID: bot.UserID, bot: bot}
+	res, err := byName["install_skill"].run(ctx, env, json.RawMessage(`{"path":"mine"}`))
+	if err != nil || !strings.Contains(res.Text, "/user-skills/wc") || !strings.Contains(res.Text, "绝对路径") {
+		t.Fatalf("install: %q %v", res.Text, err)
+	}
+	fresh, _ := st.Bot(ctx, bot.UserID, bot.ID)
+	if fresh.EnabledSkills == nil || strings.Join(*fresh.EnabledSkills, ",") != "wc" {
+		t.Fatalf("enabled: %v", fresh.EnabledSkills)
+	}
+	res, err = byName["load_skill"].run(ctx, env, json.RawMessage(`{"name":"wc"}`))
+	if err != nil || !strings.Contains(res.Text, "字数统计") || !strings.Contains(res.Text, "/user-skills/wc/scripts/x.py") {
+		t.Fatalf("load: %q %v", res.Text, err)
+	}
+	if _, err := byName["uninstall_skill"].run(ctx, env, json.RawMessage(`{"name":"wc"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if lib.For(bot.UserID).Get("wc") != nil {
+		t.Fatal("still installed")
 	}
 }

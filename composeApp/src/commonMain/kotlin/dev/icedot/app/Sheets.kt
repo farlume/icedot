@@ -42,6 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -247,7 +251,7 @@ fun AppsSheet(app: AppController, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(20.dp))
                 Text("技能", fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp))
                 Text(
-                    "Bot 会在任务相符时自动使用。在 Bot 资料里可以为每个 Bot 单独开关。",
+                    "Bot 会在任务相符时自动使用，在 Bot 资料里可以单独开关。想要新技能，直接让 Bot 帮你装：发一个 GitHub 地址，或者描述你想要的能力让它自己写。",
                     fontSize = 13.sp, color = Palette.Muted, modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp),
                 )
                 val skills = app.skills
@@ -257,9 +261,34 @@ fun AppsSheet(app: AppController, onDismiss: () -> Unit) {
                     else -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Palette.Surface)) {
                         skills.forEachIndexed { i, sk ->
                             if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = Palette.Chip)
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                Text(sk.displayTitle, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
-                                Text(sk.summary, fontSize = 13.sp, color = Palette.Muted)
+                            var confirm by remember(sk.name) { mutableStateOf(false) }
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(sk.displayTitle, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
+                                        if (sk.installed) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "已安装", fontSize = 11.sp, color = Palette.Accent,
+                                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Accent.copy(alpha = 0.1f)).padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(sk.summary, fontSize = 13.sp, color = Palette.Muted)
+                                }
+                                if (sk.installed) {
+                                    IconButton({ confirm = true }) { Icon(Icons.Outlined.Delete, "删除技能", tint = Palette.Muted) }
+                                }
+                            }
+                            if (confirm) {
+                                AlertDialog(
+                                    onDismissRequest = { confirm = false },
+                                    title = { Text("删除「${sk.displayTitle}」？") },
+                                    text = { Text("你所有的 Bot 都将不能再使用这个技能。") },
+                                    confirmButton = { TextButton({ confirm = false; app.deleteSkill(sk.name) }) { Text("删除", color = Palette.Danger) } },
+                                    dismissButton = { TextButton({ confirm = false }) { Text("取消", color = Palette.Ink) } },
+                                    containerColor = Palette.Surface,
+                                )
                             }
                         }
                     }

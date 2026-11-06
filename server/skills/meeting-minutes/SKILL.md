@@ -1,7 +1,8 @@
 ---
 name: meeting-minutes
-title: 会议纪要
 description: 把会议记录、聊天记录或口述要点整理成会议纪要，提炼结论、待办和负责人。用户贴来会议内容并说"整理一下"、"出个纪要"时使用。
+metadata:
+  title: 会议纪要
 ---
 # 会议纪要
 

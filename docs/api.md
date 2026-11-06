@@ -79,15 +79,20 @@ username：3–32 位 `[a-zA-Z0-9_.-]`；password ≥ 6 位。注册时自动创
 
 name：1–40 字符。
 
-skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；`null`＝启用服务端全部技能（包括以后新增的），这是默认值；不传则不改。未知技能名 → `400 invalid_request`。
+skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；`null`＝启用全部技能（内置的和用户自己安装的，包括以后新增的），这是默认值；不传则不改。未知技能名 → `400 invalid_request`。
 
 ## 技能
 
 | 方法 | 路径 | 响应 |
 |---|---|---|
-| GET | `/api/skills` | `{skills: [{name, title, description}]}`（按 name 排序） |
+| GET | `/api/skills` | `{skills: [{name, title, description, source, license?, compatibility?}]}`（按 name 排序）。`source`：`builtin` 内置，`user` 当前用户安装的 |
+| DELETE | `/api/skills/{name}` | 删除当前用户安装的技能，`204`；内置技能 → `400` |
 
-技能放在服务端 `SKILLS_DIR`（默认 `./skills`）下，每个技能一个目录，内含 `SKILL.md`（front matter：`name`、`title`、`description`，正文是给模型的说明），以及可选的模板、脚本等文件。服务启动时加载。
+技能采用开放的 [Agent Skills 规范](https://agentskills.io/specification)：每个技能一个目录，内含 `SKILL.md`。YAML front matter 必填 `name`（与目录同名，小写字母、数字、单个连字符，≤64 字符）和 `description`（做什么 + 什么时候用，≤1024 字符），可选 `license`、`compatibility`、`metadata`、`allowed-tools`；icedot 用 `metadata.title` 作中文显示名。正文是给模型的说明；`scripts/`、`references/`、`assets/` 放脚本、参考资料和模板，正文里用相对路径引用。可用 `uvx --from skills-ref agentskills validate <目录>` 校验。
+
+两类来源：
+- **内置**：服务端 `SKILLS_DIR`（默认 `./skills`），启动时加载，所有用户可见，沙箱里挂载在 `/skills/<目录名>`。
+- **用户安装**：bot 在对话中用 `install_skill` 安装（来自 GitHub，或 bot 自己在工作区写的技能目录），存在 `$ICEDOT_DATA_DIR/skills/<用户>/<name>/`，只对该用户的所有 bot 可见，沙箱里挂载在 `/user-skills/<name>`。不能与内置技能重名；拒绝符号链接，单文件 ≤5MB、总计 ≤20MB、≤300 个文件。
 
 技能只是数据：能力来自技能里的说明和脚本，服务端只提供通用的沙箱执行能力。技能目录在沙箱里只读挂载为 `/skills/<目录名>`，模型按技能说明用 `run_command` 运行其中的脚本（例如 `skills/pdf` 用 Markdown 生成 PDF，`skills/pptx` 用 JSON 生成 PPT）。新增能力只需新增技能目录，不改服务端代码。
 
@@ -136,7 +141,8 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 - `generate_image`：配置了 `IMAGE_MODEL` 时启用。
 - `run_command` / `write_file` / `read_file`：配置了沙箱时启用。每个 bot 有一个持久工作区（容器内 `/workspace`），命令在一次性 Docker 容器里执行：默认无网络、非 root、只读根文件系统、限制 CPU/内存/进程数，单条命令最长 120 秒。删除 bot 时工作区一并删除。
 - `deliver_file`：除 `filename + content` 交付文本外，有沙箱时可用 `path` 交付工作区文件（PDF、DOCX、XLSX、PPTX、ZIP、图片或文本；二进制文件须与扩展名的文件头一致）。
-- `load_skill` / `read_skill_file`：bot 启用了技能时才提供。系统提示里只列出技能的名字和描述，模型判断任务相符时用 `load_skill` 读取完整说明，用 `read_skill_file` 读取技能附带的模板等文件。客户端把 `load_skill` 显示为「使用技能 · 标题」。
+- `install_skill` / `uninstall_skill`：安装（`github` 或工作区 `path`，多技能仓库用 `skill` 指定）或删除用户技能；只在用户明确要求时使用。安装后若该 bot 用的是显式技能列表，会自动加入新技能。
+- `load_skill` / `read_skill_file`：系统提示里只列出技能的名字和描述，模型判断任务相符时用 `load_skill` 读取完整说明，用 `read_skill_file` 读取技能附带的模板等文件。客户端把 `load_skill` 显示为「使用技能 · 标题」。
 
 ### 交付产物
 

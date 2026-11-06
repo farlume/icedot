@@ -50,6 +50,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/search", s.auth(s.search))
 
 	mux.HandleFunc("GET /api/skills", s.auth(s.listSkills))
+	mux.HandleFunc("DELETE /api/skills/{name}", s.auth(s.deleteSkill))
 
 	mux.HandleFunc("POST /api/uploads", s.auth(s.upload))
 	mux.HandleFunc("GET /api/files/{id}", s.auth(s.file))

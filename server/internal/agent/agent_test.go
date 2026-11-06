@@ -137,7 +137,7 @@ func TestSkillsInPromptAndTools(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "trip/SKILL.md"), []byte("---\ntitle: 旅行\ndescription: 规划行程\n---\n按天排行程"), 0o644)
 	os.WriteFile(filepath.Join(dir, "trip/tpl.md"), []byte("模板内容"), 0o644)
 	reg, _ := skills.Load(dir)
-	r, st, bot := newRunner(t, llm.Fake{}, Options{Skills: reg})
+	r, st, bot := newRunner(t, llm.Fake{}, Options{Skills: skills.NewLibrary(reg, "")})
 	ctx := context.Background()
 
 	msgs, _ := r.buildContext(ctx, bot)
@@ -170,10 +170,5 @@ func TestSkillsInPromptAndTools(t *testing.T) {
 	msgs, _ = r.buildContext(ctx, fresh)
 	if strings.Contains(msgs[0].Content, "# 技能") {
 		t.Fatal("no skills section when none enabled")
-	}
-	for _, tl := range r.tools(fresh) {
-		if tl.name == "load_skill" {
-			t.Fatal("skill tools should be hidden when no skills are enabled")
-		}
 	}
 }
