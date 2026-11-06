@@ -31,6 +31,9 @@ type tool struct {
 	description string
 	params      string
 	run         func(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error)
+	// limit, when set, reports the tool's own time limit for these arguments
+	// so clients can show it while the tool runs.
+	limit func(args json.RawMessage) time.Duration
 }
 
 func (r *Runner) tools(bot *store.Bot) []tool {
@@ -94,22 +97,29 @@ func (r *Runner) tools(bot *store.Bot) []tool {
 	if r.images != nil {
 		ts = append(ts, tool{
 			name:        "generate_image",
-			description: "根据描述生成一张图片，图片会直接展示给用户。",
-			params:      `{"type":"object","properties":{"prompt":{"type":"string","description":"详细的画面描述"}},"required":["prompt"]}`,
+			description: "根据描述生成一张图片，图片会直接展示给用户。描述要具体（主体、场景、风格、构图、光线），图里需要出现的文字用引号写明。",
+			params:      `{"type":"object","properties":{"prompt":{"type":"string","description":"详细的画面描述"},"aspect":{"type":"string","enum":["1:1","4:3","3:4","16:9","9:16"],"description":"画幅比例，默认 1:1；横幅/封面/PPT 配图用 16:9，手机壁纸/海报用 9:16"}},"required":["prompt"]}`,
 			run: func(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error) {
-				var a struct{ Prompt string }
+				var a struct{ Prompt, Aspect string }
 				if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.Prompt) == "" {
 					return ToolResult{}, errors.New("prompt 不能为空")
 				}
-				data, err := r.images.Generate(ctx, a.Prompt)
+				data, err := r.images.Generate(ctx, a.Prompt, aspectSizes[a.Aspect])
 				if err != nil {
 					return ToolResult{}, err
 				}
-				f, err := r.files.SaveDeliverable(ctx, env.userID, imageName(a.Prompt), data)
+				name := imageName(a.Prompt, data)
+				f, err := r.files.SaveDeliverable(ctx, env.userID, name, data)
 				if err != nil {
 					return ToolResult{}, err
 				}
-				return ToolResult{Text: "图片已生成：" + f.Name + "，会随你本轮的最终回复一起交付给用户。", Attachments: []store.Attachment{f.Attachment()}}, nil
+				text := "图片已生成：" + f.Name + "，已自动交付给用户，不要再用 deliver_file 重复交付。"
+				if sb := r.opts.Sandbox; sb != nil {
+					if rel, err := sb.WriteFile(env.bot.ID, "images/"+name, data); err == nil {
+						text += "工作区副本：/workspace/" + rel + "（仅供做 PPT、文档时引用）。"
+					}
+				}
+				return ToolResult{Text: text, Attachments: []store.Attachment{f.Attachment()}}, nil
 			},
 		})
 	}
@@ -188,14 +198,33 @@ func fetchText(ctx context.Context, raw string) (string, error) {
 }
 
 // imageName derives a readable file name from an image prompt.
-func imageName(prompt string) string {
+// aspectSizes maps the tool's aspect choices to ~4MP sizes accepted by
+// Seedream-class models. Unknown or empty aspects use the configured default.
+var aspectSizes = map[string]string{
+	"1:1": "2048x2048", "4:3": "2304x1728", "3:4": "1728x2304",
+	"16:9": "2560x1440", "9:16": "1440x2560",
+}
+
+func imageName(prompt string, data []byte) string {
 	r := []rune(strings.Join(strings.Fields(prompt), "-"))
 	if len(r) > 24 {
 		r = r[:24]
 	}
 	name := strings.Trim(string(r), "-./")
+	name = strings.Map(func(c rune) rune {
+		if strings.ContainsRune(`/\:*?"<>|`, c) {
+			return '-'
+		}
+		return c
+	}, name)
 	if name == "" {
 		name = "image"
+	}
+	switch http.DetectContentType(data) {
+	case "image/jpeg":
+		return name + ".jpg"
+	case "image/webp":
+		return name + ".webp"
 	}
 	return name + ".png"
 }

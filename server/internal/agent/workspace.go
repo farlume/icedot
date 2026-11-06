@@ -36,6 +36,16 @@ func (r *Runner) workspaceTools() []tool {
 			name:        "run_command",
 			description: "在工作区（/workspace，Linux 容器，无网络）里用 bash 执行命令，返回退出码和输出。用于运行脚本、转换文件、处理数据。",
 			params:      `{"type":"object","properties":{"command":{"type":"string","description":"bash 命令，工作目录为 /workspace"},"timeout_seconds":{"type":"integer","description":"超时秒数，默认且最多 120"}},"required":["command"]}`,
+			limit: func(args json.RawMessage) time.Duration {
+				var a struct {
+					TimeoutSeconds int `json:"timeout_seconds"`
+				}
+				json.Unmarshal(args, &a)
+				if a.TimeoutSeconds <= 0 || a.TimeoutSeconds > 120 {
+					return 120 * time.Second
+				}
+				return time.Duration(a.TimeoutSeconds) * time.Second
+			},
 			run: func(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error) {
 				var a struct {
 					Command        string

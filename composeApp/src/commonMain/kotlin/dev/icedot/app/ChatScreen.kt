@@ -76,7 +76,6 @@ import dev.icedot.shared.Bot
 import dev.icedot.shared.Message
 import dev.icedot.shared.MessageStatus
 import dev.icedot.shared.Role
-import dev.icedot.shared.ToolCall
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
@@ -116,10 +115,13 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
     PlatformBackHandler(enabled = searching) { searching = false }
 
     // reverseLayout：index 0 是最新消息。滚到顶部附近时加载更早的消息。
+    // A turn's tool calls fold into one timeline between the question and the answer.
+    val items by remember(chat) { derivedStateOf { groupTimeline(chat.messages).asReversed() } }
+
     LaunchedEffect(chat) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
-            .collect { last -> if (last >= chat.messages.size - 3) chat.loadOlder() }
+            .collect { last -> if (last >= items.size - 3) chat.loadOlder() }
     }
 
     suspend fun focus(messageId: String) {
@@ -129,7 +131,12 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
                 app.toast = "这条消息太早了，没能定位到"
                 return
             }
-            val idx = chat.messages.asReversed().indexOfFirst { it.id == messageId }
+            val idx = items.indexOfFirst { item ->
+                when (item) {
+                    is ChatItem.Msg -> item.message.id == messageId
+                    is ChatItem.Steps -> item.messages.any { it.id == messageId }
+                }
+            }
             if (idx >= 0) {
                 listState.scrollToItem(idx)
                 // reverseLayout aligns the item's bottom edge; for a message taller
@@ -162,10 +169,6 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
         Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
             Spacer(Modifier.height(76.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val reversed = chat.messages.asReversed()
-                // Tool results name their call by id; the arguments (e.g. which skill) live on the call.
-                val calls by remember { derivedStateOf { chat.messages.flatMap { it.toolCalls }.associateBy { it.id } } }
-                val callOf: (String?) -> ToolCall? = { id -> id?.let { calls[it] } }
                 LazyColumn(
                     state = listState,
                     reverseLayout = true,
@@ -173,8 +176,11 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(reversed, key = { it.id }) { m ->
-                        MessageItem(app, m, highlighted = m.id == highlight, callOf = callOf)
+                    items(items, key = { it.key }) { item ->
+                        when (item) {
+                            is ChatItem.Msg -> MessageItem(app, item.message, highlighted = item.message.id == highlight)
+                            is ChatItem.Steps -> StepsTimeline(app, chat, item)
+                        }
                     }
                     if (chat.loadingOlder) item(key = "older") {
                         Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -272,7 +278,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
 }
 
 @Composable
-private fun MessageItem(app: AppController, m: Message, highlighted: Boolean, callOf: (String?) -> ToolCall?) {
+private fun MessageItem(app: AppController, m: Message, highlighted: Boolean) {
     val bg = if (highlighted) Color(0xFFFFF1C2) else null
     when (m.role) {
         Role.USER -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -281,10 +287,7 @@ private fun MessageItem(app: AppController, m: Message, highlighted: Boolean, ca
             }
             AttachmentsView(app, m.attachments, alignEnd = true)
         }
-        Role.TOOL -> Column(Modifier.fillMaxWidth()) {
-            ToolChip(toolLabel(app, m.toolName, callOf(m.toolCallId)?.arguments, running = false))
-            AttachmentsView(app, m.attachments)
-        }
+        Role.TOOL -> AttachmentsView(app, m.attachments) // results normally live inside a timeline
         else -> Column(Modifier.fillMaxWidth()) {
             val streaming = m.status == MessageStatus.STREAMING
             when {
@@ -295,11 +298,11 @@ private fun MessageItem(app: AppController, m: Message, highlighted: Boolean, ca
                 )
                 streaming && m.toolCalls.isEmpty() -> Bubble("…", Palette.AssistantBubble, Modifier)
             }
-            if (streaming) m.toolCalls.forEach { ToolChip(toolLabel(app, it.name, it.arguments, running = true)) }
             AttachmentsView(app, m.attachments)
             when (m.status) {
                 MessageStatus.ERROR -> Text("回复失败", color = Palette.Danger, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
                 MessageStatus.CANCELLED -> Text("已停止", color = Palette.Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+                MessageStatus.TIMEOUT -> Text("已超时", color = Palette.Danger, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
             }
         }
     }
@@ -334,16 +337,6 @@ private fun Bubble(text: String, color: Color, modifier: Modifier) {
                 .padding(horizontal = 18.dp, vertical = 12.dp),
         )
     }
-}
-
-@Composable
-private fun ToolChip(label: String) {
-    Text(
-        label,
-        fontSize = 12.sp,
-        color = Palette.Muted,
-        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Palette.Chip).padding(horizontal = 10.dp, vertical = 4.dp),
-    )
 }
 
 @Composable

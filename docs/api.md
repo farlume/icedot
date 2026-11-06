@@ -46,7 +46,8 @@
   "tool_calls": [{ "id": "call_1", "name": "get_current_time", "arguments": "{}" }],  // 仅 assistant
   "tool_call_id": "call_1",      // 仅 tool
   "tool_name": "get_current_time", // 仅 tool
-  "status": "complete" | "streaming" | "error" | "cancelled",
+  "status": "complete" | "streaming" | "error" | "cancelled" | "timeout",
+  "duration_ms": 1234,   // 可选：assistant 为本次模型调用耗时，tool 为工具执行耗时
   "created_at": "…"
 }
 ```
@@ -112,8 +113,9 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 | `text_delta` | `{message_id, delta}` |
 | `tool_call` | `{message_id, tool_call: {id, name, arguments}}` |
 | `assistant_end` | `{message: Message}` 最终内容（含 attachments、tool_calls、status）。同一条消息可能再次收到 `assistant_end`（例如补挂交付物），按 id 覆盖。 |
-| `tool_result` | `{message: Message}` role=tool |
-| `error` | `{code, message}`。`code=cancelled` 表示用户主动停止，客户端不提示错误；其余 code 的 message 可直接展示。 |
+| `tool_start` | `{message_id, tool_call_id, limit_ms?}` 工具开始执行；`limit_ms` 为该工具自身的超时上限（如 run_command） |
+| `tool_result` | `{message: Message}` role=tool，带 `duration_ms` |
+| `error` | `{code, message}`。`code=cancelled` 表示用户主动停止，客户端不提示错误；`code=timeout` 表示超过单轮时间上限（`TURN_TIMEOUT`），未完成的工具消息状态为 `timeout`；其余 code 的 message 可直接展示。 |
 | `done` | `{}` 本轮结束（总是最后一个事件）。聊天页仍打开时，客户端收到后调用 `/read`。 |
 
 客户端断线不会中断服务端的回复；重新拉取 messages 即可看到结果。服务端每 15 秒发送 `: ping` 注释行保活。

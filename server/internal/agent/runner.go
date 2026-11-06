@@ -29,6 +29,7 @@ type Event struct {
 type Options struct {
 	ContextTokens int
 	MaxSteps      int
+	TurnTimeout   time.Duration // wall-clock limit of one turn; 0 = 10 minutes
 	Skills        *skills.Registry
 	// Sandbox, when set, gives bots a workspace and the run_command,
 	// write_file and read_file tools; skill scripts run there.
@@ -54,6 +55,9 @@ func NewRunner(st *store.Store, fs *files.Service, p llm.Provider, img llm.Image
 	}
 	if opts.MaxSteps <= 0 {
 		opts.MaxSteps = 8
+	}
+	if opts.TurnTimeout <= 0 {
+		opts.TurnTimeout = 10 * time.Minute
 	}
 	if opts.Skills == nil {
 		opts.Skills = skills.Empty()
@@ -162,7 +166,7 @@ func (r *Runner) Send(ctx context.Context, userID string, bot *store.Bot, text s
 		atts = append(atts, f.Attachment())
 	}
 
-	tctx, cancel := context.WithCancel(context.Background())
+	tctx, cancel := context.WithTimeout(context.Background(), r.opts.TurnTimeout)
 	t := &turn{cancel: cancel, subs: map[chan Event]struct{}{}}
 	r.mu.Lock()
 	if _, busy := r.turns[bot.ID]; busy {
@@ -190,12 +194,15 @@ func (r *Runner) Send(ctx context.Context, userID string, bot *store.Bot, text s
 		defer t.finish()
 		defer t.emit(Event{"done", map[string]any{}})
 		if err := r.run(tctx, t, userID, bot); err != nil {
-			code := "internal"
-			if errors.Is(err, context.Canceled) {
+			code, msg := "internal", publicError(err)
+			switch {
+			case errors.Is(err, context.Canceled):
 				code = "cancelled"
+			case errors.Is(err, context.DeadlineExceeded):
+				code, msg = "timeout", fmt.Sprintf("超过单轮 %s 的时间上限，已停止", humanDuration(r.opts.TurnTimeout))
 			}
 			r.log.Warn("turn ended with error", "bot", bot.ID, "err", err)
-			t.emit(Event{"error", map[string]any{"code": code, "message": publicError(err)}})
+			t.emit(Event{"error", map[string]any{"code": code, "message": msg}})
 		}
 	}()
 	return ch, unsub, nil
@@ -290,15 +297,14 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 		if step < r.opts.MaxSteps-1 {
 			reqTools = specs // last step: force a plain answer
 		}
+		started := time.Now()
 		resp, callErr := r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: reqTools}, func(d string) {
 			t.emit(Event{"text_delta", map[string]any{"message_id": am.ID, "delta": d}})
 		})
 		am.Text, am.Reasoning = resp.Text, resp.Reasoning
+		am.DurationMs = time.Since(started).Milliseconds()
 		if callErr != nil {
-			am.Status = store.StatusError
-			if errors.Is(callErr, context.Canceled) {
-				am.Status = store.StatusCancelled
-			}
+			am.Status = interruptedStatus(ctx, store.StatusError)
 			am.ToolCalls = nil // never persist half-streamed tool calls
 			attach(am)
 			r.saveFinal(t, am)
@@ -321,6 +327,17 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 
 		for _, tc := range am.ToolCalls {
 			tm := &store.Message{BotID: bot.ID, Role: "tool", ToolCallID: tc.ID, ToolName: tc.Name, Status: store.StatusComplete}
+			if ctx.Err() != nil {
+				// The turn was stopped or timed out mid-batch: close out the rest
+				// so the history stays well-formed, without running them.
+				tm.Status = interruptedStatus(ctx, store.StatusCancelled)
+				tm.Text = statusText(tm.Status)
+				if err := r.store.InsertMessage(context.WithoutCancel(ctx), tm); err != nil {
+					return err
+				}
+				t.emit(Event{"tool_result", map[string]any{"message": snapshot(tm)}})
+				continue
+			}
 			tl, ok := byName[tc.Name]
 			if !ok {
 				tm.Text, tm.Status = "未知工具："+tc.Name, store.StatusError
@@ -329,10 +346,18 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 				if !json.Valid(args) {
 					args = json.RawMessage("{}")
 				}
+				start := map[string]any{"message_id": am.ID, "tool_call_id": tc.ID}
+				if tl.limit != nil {
+					start["limit_ms"] = tl.limit(args).Milliseconds()
+				}
+				t.emit(Event{"tool_start", start})
+				began := time.Now()
 				res, err := tl.run(ctx, toolEnv{userID: userID, bot: bot}, args)
+				tm.DurationMs = time.Since(began).Milliseconds()
 				switch {
-				case errors.Is(err, context.Canceled):
-					tm.Text, tm.Status = "已取消", store.StatusCancelled
+				case ctx.Err() != nil && err != nil:
+					tm.Status = interruptedStatus(ctx, store.StatusCancelled)
+					tm.Text = statusText(tm.Status)
 				case err != nil:
 					tm.Text, tm.Status = "工具出错："+err.Error(), store.StatusError
 				default:
@@ -350,6 +375,32 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 		}
 	}
 	return nil
+}
+
+// interruptedStatus tells a turn timeout apart from the user pressing stop.
+func interruptedStatus(ctx context.Context, otherwise string) string {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return store.StatusTimeout
+	case ctx.Err() != nil:
+		return store.StatusCancelled
+	}
+	return otherwise
+}
+
+func statusText(status string) string {
+	if status == store.StatusTimeout {
+		return "已超时，未完成"
+	}
+	return "已取消"
+}
+
+// humanDuration renders 10m0s as "10 分钟", 90s as "90 秒".
+func humanDuration(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		return fmt.Sprintf("%d 分钟", int(d/time.Minute))
+	}
+	return fmt.Sprintf("%d 秒", int(d.Round(time.Second)/time.Second))
 }
 
 // saveFinal persists a finished assistant message even if the turn was

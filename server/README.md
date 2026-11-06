@@ -23,6 +23,7 @@ go run ./cmd/icedot-server
 | `SANDBOX_IMAGE` | `icedot-sandbox:1` | 执行 `run_command` 和技能脚本的 Docker 镜像；`off` 关闭沙箱。镜像不存在或 Docker 不可用时自动关闭并打日志 |
 | `SANDBOX_NETWORK` | 关 | 设为 `1` 允许沙箱命令联网 |
 | `MAX_STEPS` | `16` | 每轮最多调用模型次数（最后一次不给工具，强制作答） |
+| `TURN_TIMEOUT` | `10m` | 单轮总时长上限（Go duration 格式），超时后停止并标记为「已超时」 |
 | `ICEDOT_ADDR` / `ICEDOT_DATA_DIR` | `:8080` / `./data` | |
 
 ## 结构

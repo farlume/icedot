@@ -244,10 +244,16 @@ func NewOpenAIImages(baseURL, apiKey, model, size string) *OpenAIImages {
 		HTTP: &http.Client{Timeout: 5 * time.Minute}}
 }
 
-func (g *OpenAIImages) Generate(ctx context.Context, prompt string) ([]byte, error) {
+func (g *OpenAIImages) Generate(ctx context.Context, prompt, size string) ([]byte, error) {
 	body := map[string]any{"model": g.Model, "prompt": prompt, "response_format": "b64_json", "n": 1}
-	if g.Size != "" {
-		body["size"] = g.Size
+	if size == "" {
+		size = g.Size
+	}
+	if size != "" {
+		body["size"] = size
+	}
+	if strings.Contains(g.BaseURL, "volces.com") {
+		body["watermark"] = false // Ark stamps "AI生成" unless told otherwise
 	}
 	buf, _ := json.Marshal(body)
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, g.BaseURL+"/images/generations", bytes.NewReader(buf))

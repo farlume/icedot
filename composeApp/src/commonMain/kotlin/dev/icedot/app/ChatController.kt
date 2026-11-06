@@ -2,6 +2,7 @@ package dev.icedot.app
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.icedot.shared.ApiException
@@ -16,6 +17,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.TimeSource
+
+/** A tool the server reported as started and not yet finished. */
+data class RunningTool(val started: TimeSource.Monotonic.ValueTimeMark, val limitMs: Long?)
 
 /** 单个 bot 的持续会话状态。生命周期跟随聊天页。 */
 class ChatController(
@@ -37,6 +42,13 @@ class ChatController(
     val pending = mutableStateListOf<Attachment>()
     var uploading by mutableStateOf(false)
         private set
+    /** Waiting for a turn we lost the stream of (reconnect / reopened chat). */
+    var polling by mutableStateOf(false)
+        private set
+    /** A turn is in progress, whether we hold its stream or are polling. */
+    val active: Boolean get() = streaming || polling
+    /** Tools currently running, by tool call id (only known while streaming). */
+    val running = mutableStateMapOf<String, RunningTool>()
 
     private var sendJob: Job? = null
     private var pollJob: Job? = null
@@ -148,7 +160,11 @@ class ChatController(
                         is StreamEvent.TextDelta -> update(ev.messageId) { it.copy(text = it.text + ev.delta) }
                         is StreamEvent.ToolCallEvent -> update(ev.messageId) { it.copy(toolCalls = it.toolCalls + ev.toolCall) }
                         is StreamEvent.AssistantEnd -> upsert(ev.message)
-                        is StreamEvent.ToolResult -> upsert(ev.message)
+                        is StreamEvent.ToolStart -> running[ev.toolCallId] = RunningTool(TimeSource.Monotonic.markNow(), ev.limitMs)
+                        is StreamEvent.ToolResult -> {
+                            ev.message.toolCallId?.let { running.remove(it) }
+                            upsert(ev.message)
+                        }
                         // "cancelled" is the user's own stop; the message already shows 已停止.
                         is StreamEvent.Error -> if (ev.code != "cancelled") app.toast = ApiException(ev.code, ev.message).userMessage()
                         StreamEvent.Done -> sawDone = true
@@ -160,6 +176,7 @@ class ChatController(
                 app.report(e)
             } finally {
                 streaming = false
+                running.clear()
             }
             val accepted = messages.none { it.id == localId }
             when {
@@ -185,13 +202,16 @@ class ChatController(
     private fun pollUntilIdle() {
         pollJob?.cancel()
         pollJob = scope.launch {
-            repeat(90) {
+            polling = true
+            try { repeat(90) {
                 delay(2_000)
                 if (!reloadLatest()) return@launch
                 if (messages.none { it.status == MessageStatus.STREAMING }) {
                     runCatching { api.markRead(botId) }
                     return@launch
                 }
+            } } finally {
+                polling = false
             }
         }
     }

@@ -32,6 +32,7 @@ const (
 	StatusStreaming = "streaming"
 	StatusError     = "error"
 	StatusCancelled = "cancelled"
+	StatusTimeout   = "timeout" // the turn hit its time limit
 )
 
 type Message struct {
@@ -45,16 +46,18 @@ type Message struct {
 	ToolName    string       `json:"tool_name,omitempty"`
 	Status      string       `json:"status"`
 	CreatedAt   time.Time    `json:"created_at"`
+	// DurationMs is how long the model call (assistant) or the tool run (tool) took.
+	DurationMs int64 `json:"duration_ms,omitempty"`
 
 	Reasoning string `json:"-"`
 }
 
-const msgCols = `id,bot_id,role,text,reasoning,attachments,tool_calls,tool_call_id,tool_name,status,created_at`
+const msgCols = `id,bot_id,role,text,reasoning,attachments,tool_calls,tool_call_id,tool_name,status,created_at,duration_ms`
 
 func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	var m Message
 	var att, calls, ts string
-	if err := sc.Scan(&m.ID, &m.BotID, &m.Role, &m.Text, &m.Reasoning, &att, &calls, &m.ToolCallID, &m.ToolName, &m.Status, &ts); err != nil {
+	if err := sc.Scan(&m.ID, &m.BotID, &m.Role, &m.Text, &m.Reasoning, &att, &calls, &m.ToolCallID, &m.ToolName, &m.Status, &ts, &m.DurationMs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -105,8 +108,8 @@ func (s *Store) InsertMessage(ctx context.Context, m *Message) error {
 	if m.ToolCalls == nil {
 		m.ToolCalls = []ToolCall{}
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO messages(`+msgCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		m.ID, m.BotID, m.Role, m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.ToolCallID, m.ToolName, m.Status, ts)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO messages(`+msgCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.ID, m.BotID, m.Role, m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.ToolCallID, m.ToolName, m.Status, ts, m.DurationMs)
 	if err != nil {
 		return err
 	}
@@ -115,8 +118,8 @@ func (s *Store) InsertMessage(ctx context.Context, m *Message) error {
 
 // UpdateMessage rewrites the mutable fields of an existing message.
 func (s *Store) UpdateMessage(ctx context.Context, m *Message) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE messages SET text=?, reasoning=?, attachments=?, tool_calls=?, status=? WHERE id=?`,
-		m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.Status, m.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE messages SET text=?, reasoning=?, attachments=?, tool_calls=?, status=?, duration_ms=? WHERE id=?`,
+		m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.Status, m.DurationMs, m.ID)
 	if err != nil {
 		return err
 	}
@@ -196,7 +199,7 @@ func likePattern(q string) string {
 // SearchMessages finds user/assistant messages containing q. botID may be
 // empty to search all of the user's bots.
 func (s *Store) SearchMessages(ctx context.Context, userID, botID, q string) ([]*Message, error) {
-	query := `SELECT m.id,m.bot_id,m.role,m.text,m.reasoning,m.attachments,m.tool_calls,m.tool_call_id,m.tool_name,m.status,m.created_at
+	query := `SELECT m.id,m.bot_id,m.role,m.text,m.reasoning,m.attachments,m.tool_calls,m.tool_call_id,m.tool_name,m.status,m.created_at,m.duration_ms
 		FROM messages m JOIN bots b ON b.id=m.bot_id
 		WHERE b.user_id=? AND m.role IN ('user','assistant') AND m.text LIKE ? ESCAPE '\'`
 	args := []any{userID, likePattern(q)}

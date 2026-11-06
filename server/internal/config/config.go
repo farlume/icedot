@@ -7,23 +7,25 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
-	Addr           string // ICEDOT_ADDR
-	DataDir        string // ICEDOT_DATA_DIR
-	SkillsDir      string // SKILLS_DIR: folders with SKILL.md
-	LLMBaseURL     string // LLM_BASE_URL (OpenAI-compatible chat completions)
-	LLMAPIKey      string // LLM_API_KEY; empty → offline fake model
-	LLMModel       string // LLM_MODEL
-	ImageBaseURL   string // IMAGE_BASE_URL; defaults to LLM_BASE_URL
-	ImageAPIKey    string // IMAGE_API_KEY; defaults to LLM_API_KEY
-	ImageModel     string // IMAGE_MODEL; empty disables generate_image
-	ImageSize      string // IMAGE_SIZE; empty lets the provider choose
-	ContextTokens  int    // CONTEXT_TOKENS: history budget before compaction
-	MaxSteps       int    // MAX_STEPS: model calls per user turn
-	SandboxImage   string // SANDBOX_IMAGE: Docker image for run_command; "off" disables the sandbox
-	SandboxNetwork bool   // SANDBOX_NETWORK=1 lets sandbox commands reach the network
+	Addr           string        // ICEDOT_ADDR
+	DataDir        string        // ICEDOT_DATA_DIR
+	SkillsDir      string        // SKILLS_DIR: folders with SKILL.md
+	LLMBaseURL     string        // LLM_BASE_URL (OpenAI-compatible chat completions)
+	LLMAPIKey      string        // LLM_API_KEY; empty → offline fake model
+	LLMModel       string        // LLM_MODEL
+	ImageBaseURL   string        // IMAGE_BASE_URL; defaults to LLM_BASE_URL
+	ImageAPIKey    string        // IMAGE_API_KEY; defaults to LLM_API_KEY
+	ImageModel     string        // IMAGE_MODEL; empty disables generate_image
+	ImageSize      string        // IMAGE_SIZE; empty lets the provider choose
+	ContextTokens  int           // CONTEXT_TOKENS: history budget before compaction
+	MaxSteps       int           // MAX_STEPS: model calls per user turn
+	TurnTimeout    time.Duration // TURN_TIMEOUT: wall-clock limit of one turn, e.g. "10m"
+	SandboxImage   string        // SANDBOX_IMAGE: Docker image for run_command; "off" disables the sandbox
+	SandboxNetwork bool          // SANDBOX_NETWORK=1 lets sandbox commands reach the network
 }
 
 func FromEnv() Config {
@@ -39,6 +41,7 @@ func FromEnv() Config {
 		ImageSize:      os.Getenv("IMAGE_SIZE"),
 		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
 		MaxSteps:       envInt("MAX_STEPS", 16),
+		TurnTimeout:    envDuration("TURN_TIMEOUT", 10*time.Minute),
 		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:1"),
 		SandboxNetwork: os.Getenv("SANDBOX_NETWORK") == "1",
 	}
@@ -83,6 +86,13 @@ func env(k, def string) string {
 func envInt(k string, def int) int {
 	if v, err := strconv.Atoi(os.Getenv(k)); err == nil && v > 0 {
 		return v
+	}
+	return def
+}
+
+func envDuration(k string, def time.Duration) time.Duration {
+	if d, err := time.ParseDuration(os.Getenv(k)); err == nil && d > 0 {
+		return d
 	}
 	return def
 }

@@ -104,6 +104,7 @@ object MessageStatus {
     const val STREAMING = "streaming"
     const val ERROR = "error"
     const val CANCELLED = "cancelled"
+    const val TIMEOUT = "timeout"
 }
 
 @Serializable
@@ -118,6 +119,8 @@ data class Message(
     @SerialName("tool_name") val toolName: String? = null,
     val status: String = MessageStatus.COMPLETE,
     @SerialName("created_at") val createdAt: String = "",
+    /** Model call (assistant) or tool run (tool) time, in milliseconds. */
+    @SerialName("duration_ms") val durationMs: Long = 0,
 )
 
 @Serializable

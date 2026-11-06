@@ -56,5 +56,6 @@ type Provider interface {
 
 // ImageGenerator turns a prompt into encoded image bytes.
 type ImageGenerator interface {
-	Generate(ctx context.Context, prompt string) ([]byte, error)
+	// Generate returns encoded image bytes; size is "WxH" or empty for the default.
+	Generate(ctx context.Context, prompt, size string) ([]byte, error)
 }

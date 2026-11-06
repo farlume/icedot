@@ -50,6 +50,8 @@ sealed interface StreamEvent {
     data class AssistantStart(val message: Message) : StreamEvent
     data class TextDelta(val messageId: String, val delta: String) : StreamEvent
     data class ToolCallEvent(val messageId: String, val toolCall: ToolCall) : StreamEvent
+    /** A tool began running; [limitMs] is its own time limit, when it has one. */
+    data class ToolStart(val messageId: String, val toolCallId: String, val limitMs: Long?) : StreamEvent
     data class AssistantEnd(val message: Message) : StreamEvent
     data class ToolResult(val message: Message) : StreamEvent
     data class Error(val code: String, val message: String) : StreamEvent
@@ -66,6 +68,13 @@ internal data class DeltaPayload(@SerialName("message_id") val messageId: String
 internal data class ToolCallPayload(@SerialName("message_id") val messageId: String, @SerialName("tool_call") val toolCall: ToolCall)
 
 @Serializable
+internal data class ToolStartPayload(
+    @SerialName("message_id") val messageId: String,
+    @SerialName("tool_call_id") val toolCallId: String,
+    @SerialName("limit_ms") val limitMs: Long? = null,
+)
+
+@Serializable
 internal data class ErrorPayload(val code: String = ErrorCode.INTERNAL, val message: String = "")
 
 /** 把 SSE 事件解码成业务事件；未知事件返回 null，以便服务端向前兼容地新增事件。 */
@@ -74,6 +83,7 @@ fun decodeStreamEvent(event: SseEvent, json: Json = IcedotJson): StreamEvent? = 
     "assistant_start" -> StreamEvent.AssistantStart(json.decodeFromString(MessageEnvelope.serializer(), event.data).message)
     "text_delta" -> json.decodeFromString(DeltaPayload.serializer(), event.data).let { StreamEvent.TextDelta(it.messageId, it.delta) }
     "tool_call" -> json.decodeFromString(ToolCallPayload.serializer(), event.data).let { StreamEvent.ToolCallEvent(it.messageId, it.toolCall) }
+    "tool_start" -> json.decodeFromString(ToolStartPayload.serializer(), event.data).let { StreamEvent.ToolStart(it.messageId, it.toolCallId, it.limitMs) }
     "assistant_end" -> StreamEvent.AssistantEnd(json.decodeFromString(MessageEnvelope.serializer(), event.data).message)
     "tool_result" -> StreamEvent.ToolResult(json.decodeFromString(MessageEnvelope.serializer(), event.data).message)
     "error" -> json.decodeFromString(ErrorPayload.serializer(), event.data).let { StreamEvent.Error(it.code, it.message) }

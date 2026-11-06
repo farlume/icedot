@@ -98,3 +98,68 @@ func TestWorkspaceToolsAndBinaryDelivery(t *testing.T) {
 		t.Fatalf("text deliver: %+v %v", res, err)
 	}
 }
+
+// blockingSandbox's commands run until the turn's context ends.
+type blockingSandbox struct{ fakeSandbox }
+
+func (b *blockingSandbox) Run(ctx context.Context, botID, command string, timeout time.Duration) (*sandbox.Result, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+type loopProvider struct{}
+
+func (loopProvider) Chat(ctx context.Context, req llm.Request, onText func(string)) (llm.Response, error) {
+	return llm.Response{ToolCalls: []llm.ToolCall{
+		{ID: "c1", Name: "run_command", Arguments: `{"command":"sleep 999","timeout_seconds":30}`},
+		{ID: "c2", Name: "run_command", Arguments: `{"command":"echo never"}`},
+	}}, nil
+}
+
+// A turn that outlives TurnTimeout is stopped: the running tool and the
+// queued one are marked timed out, durations are recorded, and the client
+// gets tool_start (with the tool's own limit) and a "timeout" error.
+func TestTurnTimeout(t *testing.T) {
+	sb := &blockingSandbox{fakeSandbox{files: map[string][]byte{}}}
+	r, st, bot := newRunner(t, loopProvider{}, Options{Sandbox: sb, TurnTimeout: 300 * time.Millisecond})
+	ch, _, err := r.Send(context.Background(), bot.UserID, bot, "跑一下", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errCode string
+	var limit any
+	for ev := range ch {
+		data, _ := ev.Data.(map[string]any)
+		switch ev.Name {
+		case "tool_start":
+			if limit == nil {
+				limit = data["limit_ms"]
+			}
+		case "error":
+			errCode, _ = data["code"].(string)
+		}
+	}
+	r.Wait()
+	if errCode != "timeout" {
+		t.Fatalf("error code = %q, want timeout", errCode)
+	}
+	if limit != int64(30000) {
+		t.Fatalf("limit_ms = %v, want 30000", limit)
+	}
+	msgs, _ := st.MessagesAfter(context.Background(), bot.ID, "")
+	var tools []string
+	for _, m := range msgs {
+		if m.Role == "tool" {
+			tools = append(tools, m.Status)
+			if m.ToolCallID == "c1" && m.DurationMs < 250 {
+				t.Errorf("running tool duration = %dms", m.DurationMs)
+			}
+		}
+		if m.Role == "assistant" && m.Status == "streaming" {
+			t.Errorf("assistant message left streaming")
+		}
+	}
+	if strings.Join(tools, ",") != "timeout,timeout" {
+		t.Fatalf("tool statuses = %v", tools)
+	}
+}

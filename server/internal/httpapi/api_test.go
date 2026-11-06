@@ -216,7 +216,7 @@ func TestConversationWithTools(t *testing.T) {
 		names = append(names, ev.name)
 	}
 	got := strings.Join(names, ",")
-	if !strings.HasPrefix(got, "user_message,assistant_start,tool_call,assistant_end,tool_result,assistant_start,text_delta") ||
+	if !strings.HasPrefix(got, "user_message,assistant_start,tool_call,assistant_end,tool_start,tool_result,assistant_start,text_delta") ||
 		!strings.HasSuffix(got, "assistant_end,done") {
 		t.Fatalf("unexpected event order: %s", got)
 	}
