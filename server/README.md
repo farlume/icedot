@@ -38,6 +38,23 @@ go run ./cmd/icedot-server
 | `ICEDOT_ADDR` / `ICEDOT_DATA_DIR` | `:8080` / `./data` | |
 | `REGISTRATION` | `invite` | `invite`：注册需要邀请码；`open`：任何人可注册；`closed`：关闭注册 |
 
+## 用 Docker 部署
+
+```sh
+cd server
+cp .env.example .env    # 填好配置
+docker compose --profile build build   # 构建服务端镜像和沙箱镜像
+docker compose up -d
+docker compose logs -f server
+```
+
+- 服务端通过挂载的 Docker socket 启动沙箱容器。能访问 socket 等于拥有宿主机 root，只用自己构建的镜像。
+- 沙箱的 `docker run -v` 路径由宿主机的 Docker 解析，所以 `data/` 和 `skills/` 在容器里挂在**与宿主机相同的绝对路径**（`ICEDOT_DIR`，默认是当前目录）。在 systemd 等没有 `PWD` 的环境里启动时，在 `.env` 里写上 `ICEDOT_DIR=/绝对路径/server`。
+- 端口只绑定 `127.0.0.1:8080`（`ICEDOT_PORT` 可改），前面用 Lucky/Caddy/nginx 做 TLS 反代。
+- `stop_grace_period` 为 3 分钟，比 `SHUTDOWN_GRACE` 长，`docker compose down`/重建时正在进行的回复能跑完。
+- 不要同时在宿主机上直接运行另一个 icedot-server 使用同一个 `data/`。
+- 国内构建可加镜像源：`docker compose build --build-arg GOPROXY=https://goproxy.cn,direct --build-arg APK_MIRROR=mirrors.ustc.edu.cn server`。
+
 ## 邀请码
 
 ```sh

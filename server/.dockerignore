@@ -1,0 +1,7 @@
+.env
+bin/
+data/
+data.*/
+*.log
+sandbox/
+**/*_test.go

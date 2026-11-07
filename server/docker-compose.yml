@@ -1,0 +1,47 @@
+# Run the icedot server in Docker:
+#
+#   cd server
+#   docker compose --profile build build     # server image + sandbox image (first time / after changes)
+#   docker compose up -d
+#   docker compose logs -f server
+#
+# Settings come from .env (see .env.example). The server starts sandbox
+# containers through the host's Docker socket, and the host's Docker resolves
+# `-v` paths on the host. So data/ and skills/ are mounted at the SAME absolute
+# path inside the container as on the host; that path is ICEDOT_DIR, by
+# default this directory. Set ICEDOT_DIR in .env (or the shell) when running
+# from somewhere PWD is not set, e.g. a systemd unit.
+#
+# Do not run a host icedot-server on the same data/ at the same time.
+# Anything with access to the Docker socket is effectively root on the host.
+
+name: icedot
+
+services:
+  server:
+    build: .
+    image: icedot-server:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ICEDOT_DATA_DIR: ${ICEDOT_DIR:-${PWD}}/data
+      SKILLS_DIR: ${ICEDOT_DIR:-${PWD}}/skills
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${ICEDOT_DIR:-${PWD}}/data:${ICEDOT_DIR:-${PWD}}/data
+      - ${ICEDOT_DIR:-${PWD}}/skills:${ICEDOT_DIR:-${PWD}}/skills:ro
+    # Only local: put a TLS reverse proxy (Lucky, Caddy, nginx) in front.
+    ports:
+      - "127.0.0.1:${ICEDOT_PORT:-8080}:8080"
+    # Longer than SHUTDOWN_GRACE (2m by default) so running replies can finish.
+    stop_grace_period: 3m
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  # Image the server runs bot commands in (SANDBOX_IMAGE). Only built, never
+  # started: `docker compose --profile build build`.
+  sandbox:
+    build: ./sandbox
+    image: icedot-sandbox:3
+    profiles: [build]
