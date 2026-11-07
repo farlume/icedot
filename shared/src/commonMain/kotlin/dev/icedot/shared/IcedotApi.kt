@@ -159,6 +159,10 @@ class IcedotApi(
             }
         }.skill
 
+    /** Starts browser authorization for a skill; returns the URL to open. The server finishes it on its callback. */
+    suspend fun startOAuth(name: String): String =
+        call(UrlEnvelope.serializer()) { http.post(url("/api/skills/$name/oauth")) { auth() } }.url
+
     suspend fun disconnectSkill(name: String) = callUnit { http.delete(url("/api/skills/$name/connection")) { auth() } }
 
     suspend fun deleteBot(id: String) = callUnit { http.delete(url("/api/bots/$id")) { auth() } }

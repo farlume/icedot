@@ -14,6 +14,7 @@ import (
 
 	"icedot.local/server/internal/agent"
 	"icedot.local/server/internal/files"
+	"icedot.local/server/internal/oauth"
 	"icedot.local/server/internal/store"
 )
 
@@ -26,10 +27,14 @@ type Server struct {
 	// Registration is "invite" (the zero value: an invite code is required),
 	// "open" or "closed".
 	Registration string
+	// PublicURL is how browsers reach the server; OAuth providers redirect
+	// to PublicURL + /api/oauth/callback.
+	PublicURL string
+	flows     *oauth.Flows
 }
 
 func New(st *store.Store, fs *files.Service, r *agent.Runner, log *slog.Logger) *Server {
-	return &Server{store: st, files: fs, runner: r, log: log, throttle: newLoginThrottle()}
+	return &Server{store: st, files: fs, runner: r, log: log, throttle: newLoginThrottle(), flows: oauth.NewFlows()}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -58,6 +63,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/skills/{name}", s.auth(s.deleteSkill))
 	mux.HandleFunc("PUT /api/skills/{name}/connection", s.auth(s.connectSkill))
 	mux.HandleFunc("DELETE /api/skills/{name}/connection", s.auth(s.disconnectSkill))
+	mux.HandleFunc("POST /api/skills/{name}/oauth", s.auth(s.startOAuth))
+	mux.HandleFunc("GET /api/oauth/callback", s.oauthCallback)
 	mux.HandleFunc("POST /api/approvals/{id}", s.auth(s.resolveApproval))
 
 	mux.HandleFunc("POST /api/uploads", s.auth(s.upload))

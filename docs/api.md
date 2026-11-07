@@ -86,10 +86,12 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 
 | 方法 | 路径 | 响应 |
 |---|---|---|
-| GET | `/api/skills` | `{skills: [{name, title, description, source, license?, compatibility?, connector?, connected?}]}`（按 name 排序）。`source`：`builtin` 内置，`user` 当前用户安装的。带连接的技能（见下文「连接应用」）有 `connector: {servers: [{name, host}], credentials: [{name, title, help?, url?}]}` 和 `connected`（当前用户是否已填好所需凭证；不需要凭证的恒为 true） |
+| GET | `/api/skills` | `{skills: [{name, title, description, source, license?, compatibility?, connector?, connected?}]}`（按 name 排序）。`source`：`builtin` 内置，`user` 当前用户安装的。带连接的技能（见下文「连接应用」）有 `connector: {servers: [{name, host}], credentials: [{name, title, help?, url?, oauth?}]}` 和 `connected`（当前用户是否已填好所需凭证，OAuth 令牌过期且无法刷新时为 false；不需要凭证的恒为 true）；可以在浏览器里授权连接的，另有 `oauth`（提供方显示名，如 `"GitHub"`） |
 | DELETE | `/api/skills/{name}` | 删除当前用户安装的技能，`204`；内置技能 → `400` |
 | PUT | `/api/skills/{name}/connection` | 请求 `{values: {"AMAP_KEY": "…"}}`。服务端先用这些值连接每个 MCP 服务器并列出工具，成功才加密保存，响应 `{skill}`；缺值或连接失败 → `400 connect_failed`（message 是可直接展示的原因） |
 | DELETE | `/api/skills/{name}/connection` | 删除当前用户为该技能保存的凭证，`204` |
+| POST | `/api/skills/{name}/oauth` | 开始浏览器授权（技能带 `oauth` 时）：`{url}`，客户端用系统浏览器打开。未配置 → `400 invalid_request` |
+| GET | `/api/oauth/callback` | 授权服务器的回调，**不需要登录**（一次性 `state` 标识用户和技能，15 分钟有效）。换取令牌、连接验证、加密保存后返回一个 HTML 结果页；GitHub App 安装页回跳（`setup_action`）也落在这里 |
 
 技能采用开放的 [Agent Skills 规范](https://agentskills.io/specification)：每个技能一个目录，内含 `SKILL.md`。YAML front matter 必填 `name`（与目录同名，小写字母、数字、单个连字符，≤64 字符）和 `description`（做什么 + 什么时候用，≤1024 字符），可选 `license`、`compatibility`、`metadata`、`allowed-tools`；icedot 用 `metadata.title` 作中文显示名。正文是给模型的说明；`scripts/`、`references/`、`assets/` 放脚本、参考资料和模板，正文里用相对路径引用。可用 `uvx --from skills-ref agentskills validate <目录>` 校验。
 
@@ -117,7 +119,28 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 - 服务端代为调用 MCP，只连公网地址（与沙箱代理相同的规则，`SANDBOX_ALLOW_CIDRS` 里的网段视为公网），防止通过技能访问服务器所在内网。
 - 系统提示里，未连接的技能标注「［用户尚未连接］」。模型 `load_skill` 后，结果末尾附上连接状态和工具清单；从下一步起该技能的工具以 `<服务器名>__<工具名>` 出现在工具列表里（只在本会话加载过该技能后出现，避免工具过多）。
 - 工具标注了 `readOnlyHint: true`，或列在 `autoApprove` 里（`"*"` 表示全部）的，直接执行；其余工具每次调用都要用户确认：工具消息先以 `approval: {id, kind:"mcp_call", status:"pending", tool:{skill, skill_title, server, host, tool, title, description, arguments}}` 推送（`tool_result` 事件），这一轮**原地等待**用户在卡片上允许或拒绝（最长 10 分钟），之后同一条工具消息再次推送最终结果。回复已结束（停止、重启）后再确认 → `approval.status = failed`。
-- 暂不支持 OAuth 授权的服务器（需要公网 HTTPS 回调地址）。
+
+#### OAuth 授权
+
+凭证可以写 `"oauth": "<提供方>"`，让用户在浏览器里授权而不是粘贴密钥：
+
+```json
+"credentials": {"GITHUB_TOKEN": {"title": "GitHub 访问令牌", "oauth": "github", "help": "…", "url": "…"}}
+```
+
+- 提供方在服务端配置（Client ID/Secret 来自环境变量，不在技能里），目前内置 `github`。条件：技能只有这一个凭证、提供方已配置、设置了 `PUBLIC_URL`，且所有用到该变量的服务器主机都在提供方的白名单里（github：`api.githubcopilot.com`、`api.github.com`），防止技能把用户的令牌发到别处。不满足时退回手填。
+- 流程：客户端 `POST /api/skills/{name}/oauth` 拿到授权地址 → 系统浏览器打开 → 用户同意 → 浏览器回到 `/api/oauth/callback` → 服务端用授权码（带 PKCE）换令牌，像手填一样先连接验证再加密保存 → 客户端每 2 秒拉一次 `/api/skills`，`connected` 变 true 即完成。
+- 令牌带过期时间的（GitHub App 的用户令牌 8 小时），服务端在过期前 5 分钟内使用时用 refresh token 自动续期；续期被拒（用户撤销了授权、refresh token 过期）时删除凭证，技能变回未连接，模型会提示用户重新连接。
+- 手填的方式仍然可用（`PUT .../connection`），比如没有公网地址的自建部署。
+
+配置 GitHub App（个人账号：Settings → Developer settings → GitHub Apps → New GitHub App）：
+- **Callback URL**：`$PUBLIC_URL/api/oauth/callback`；勾选 **Expire user authorization tokens**（推荐，配合自动续期）；**不要**勾选 Request user authorization (OAuth) during installation。
+- **Setup URL**（可选）：同样填 `$PUBLIC_URL/api/oauth/callback`，并勾选 Redirect on update，用户装完 App 后看到「已设置好」页面。
+- **Webhook**：取消 Active。
+- **Repository permissions**：Contents、Issues、Pull requests 选 Read and write（Metadata 自动只读）；**Where can this GitHub App be installed** 选 Any account。
+- 创建后生成 Client secret，把 Client ID、Client secret 和 App 的 URL 名（`github.com/apps/<slug>`）填进 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GITHUB_APP_SLUG`。
+- GitHub App 的用户令牌只能访问用户安装了这个 App 的仓库。授权后服务端检查用户的安装数，为 0 且配置了 `GITHUB_APP_SLUG` 时，结果页给出「选择仓库」按钮，跳到安装页。用户以后要增减仓库，在 GitHub 的 Settings → Applications → Installed GitHub Apps 里调整。
+- 也可以用 OAuth App 代替（同样的 Client ID/Secret，不填 `GITHUB_APP_SLUG`），但 OAuth App 的令牌不过期、权限按 scope 而不是按仓库，且默认没有 scope，只能读公开信息，不推荐。
 
 内置示例：`deepwiki`（GitHub 项目文档，无需账号）、`amap`（高德地图，需要用户的 Web 服务 Key）、`github`（读写用户自己的仓库，连 GitHub 官方远程 MCP，凭证放在 `Authorization` 头里，用户填 fine-grained 令牌；`X-MCP-Toolsets` 头限定只开 context/repos/issues/pull_requests，控制工具数量）。
 

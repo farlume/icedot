@@ -34,6 +34,10 @@ type Config struct {
 	SandboxNetwork string        // SANDBOX_NETWORK: "public" (default; internet via a proxy that blocks private addresses) or "none"
 	SandboxAllow   string        // SANDBOX_ALLOW_HOSTS: optional comma-separated domains the sandbox may reach
 	SandboxCIDRs   string        // SANDBOX_ALLOW_CIDRS: extra ranges treated as public, e.g. 198.18.0.0/15 behind fake-IP DNS
+	PublicURL      string        // PUBLIC_URL: how browsers reach this server, e.g. https://icedot.example.com (OAuth callbacks)
+	GitHubClientID string        // GITHUB_CLIENT_ID: GitHub App (or OAuth App) for the github connected app
+	GitHubSecret   string        // GITHUB_CLIENT_SECRET
+	GitHubAppSlug  string        // GITHUB_APP_SLUG: optional; sends users on to install the app on their repos
 }
 
 func FromEnv() Config {
@@ -58,6 +62,10 @@ func FromEnv() Config {
 		SandboxNetwork: sandboxNetwork(os.Getenv("SANDBOX_NETWORK")),
 		SandboxAllow:   os.Getenv("SANDBOX_ALLOW_HOSTS"),
 		SandboxCIDRs:   os.Getenv("SANDBOX_ALLOW_CIDRS"),
+		PublicURL:      strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
+		GitHubClientID: os.Getenv("GITHUB_CLIENT_ID"),
+		GitHubSecret:   os.Getenv("GITHUB_CLIENT_SECRET"),
+		GitHubAppSlug:  os.Getenv("GITHUB_APP_SLUG"),
 	}
 	c.ImageBaseURL = env("IMAGE_BASE_URL", c.LLMBaseURL)
 	c.ImageAPIKey = env("IMAGE_API_KEY", c.LLMAPIKey)

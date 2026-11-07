@@ -223,6 +223,8 @@ data class Skill(
     val connector: Connector? = null,
     /** For skills with a connector: whether this user has filled in what it needs. */
     val connected: Boolean? = null,
+    /** Provider title ("GitHub") when the skill connects by authorizing in the browser instead of pasting a key. */
+    val oauth: String? = null,
 ) {
     val isApp: Boolean get() = connector != null
     val displayTitle: String get() = title.ifBlank { name }
@@ -257,6 +259,9 @@ data class Credential(
 
 @Serializable
 internal data class SkillEnvelope(val skill: Skill)
+
+@Serializable
+internal data class UrlEnvelope(val url: String)
 
 @Serializable
 internal data class SkillsResponse(val skills: List<Skill> = emptyList())

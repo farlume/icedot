@@ -184,6 +184,28 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
             if (e.code == "connect_failed") e.message else e.userMessage()
         }
 
+    /** Starts browser authorization; returns the URL to open, or null after reporting the error. */
+    suspend fun startOAuth(name: String): String? =
+        try {
+            api.startOAuth(name)
+        } catch (e: ApiException) {
+            report(e)
+            null
+        }
+
+    /** Re-reads one skill's connection state (while the user authorizes in the browser); true once connected. */
+    suspend fun checkConnected(name: String): Boolean {
+        val fresh = try {
+            api.skills()
+        } catch (e: ApiException) {
+            return false
+        }
+        skills = fresh
+        val s = fresh.firstOrNull { it.name == name } ?: return false
+        if (s.connected == true) toast = "已连接「${s.displayTitle}」"
+        return s.connected == true
+    }
+
     fun disconnectSkill(name: String) {
         scope.launch {
             try {

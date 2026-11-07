@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.icedot.shared.Skill
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -106,12 +108,15 @@ fun ConnectedApps(app: AppController, apps: List<Skill>) {
             }
         }
     }
-    connecting?.let { ConnectDialog(app, it) { connecting = null } }
+    connecting?.let { sk ->
+        if (sk.oauth != null) OAuthDialog(app, sk) { connecting = null }
+        else ConnectDialog(app, sk) { connecting = null }
+    }
     disconnecting?.let { sk ->
         AlertDialog(
             onDismissRequest = { disconnecting = null },
             title = { Text("断开「${sk.displayTitle}」？") },
-            text = { Text("服务端会删除你保存的密钥，Bot 将不能再使用这个应用。") },
+            text = { Text(if (sk.oauth != null) "服务端会删除保存的授权，Bot 将不能再使用这个应用。要彻底撤销，也可以在 ${sk.oauth} 的设置里移除授权。" else "服务端会删除你保存的密钥，Bot 将不能再使用这个应用。") },
             confirmButton = { TextButton({ disconnecting = null; app.disconnectSkill(sk.name) }) { Text("断开", color = Palette.Danger) } },
             dismissButton = { TextButton({ disconnecting = null }) { Text("取消", color = Palette.Ink) } },
             containerColor = Palette.Surface,
@@ -136,6 +141,65 @@ private fun SmallButton(label: String, bg: Color, fg: Color, onClick: () -> Unit
     ) {
         Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
+}
+
+/**
+ * Browser authorization: opens the provider's page and waits while the user
+ * approves there; the server receives the result, so this polls until the
+ * skill shows as connected.
+ */
+@Composable
+private fun OAuthDialog(app: AppController, skill: Skill, onDismiss: () -> Unit) {
+    val uri = LocalUriHandler.current
+    var link by remember(skill.name) { mutableStateOf<String?>(null) }
+    var failed by remember(skill.name) { mutableStateOf(false) }
+    LaunchedEffect(skill.name) {
+        val url = app.startOAuth(skill.name)
+        if (url == null) {
+            onDismiss()
+            return@LaunchedEffect
+        }
+        link = url
+        if (runCatching { uri.openUri(url) }.isFailure) failed = true
+        // Flows expire on the server after 15 minutes.
+        repeat(450) {
+            delay(2000)
+            if (app.checkConnected(skill.name)) {
+                onDismiss()
+                return@LaunchedEffect
+            }
+        }
+        onDismiss()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("连接「${skill.displayTitle}」") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = Palette.Ink, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (link == null) "正在打开 ${skill.oauth}…"
+                        else if (failed) "无法自动打开浏览器，请点下面的「打开授权页」。"
+                        else "请在浏览器里登录 ${skill.oauth} 并同意授权，完成后回到这里。",
+                        fontSize = 14.sp, lineHeight = 20.sp, color = Palette.Ink,
+                    )
+                }
+                Text(
+                    "授权凭证加密保存在服务端，只用于替你调用这个应用，不会发给 AI 模型，也不会出现在对话里。",
+                    fontSize = 12.sp, lineHeight = 17.sp, color = Palette.Muted,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton({ link?.let { runCatching { uri.openUri(it) } } }, enabled = link != null) {
+                Text("打开授权页", color = if (link != null) Palette.Ink else Palette.Faint)
+            }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("取消", color = Palette.Ink) } },
+        containerColor = Palette.Surface,
+    )
 }
 
 @Composable

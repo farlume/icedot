@@ -1,0 +1,272 @@
+// Package oauth runs the authorization-code flow (with PKCE) for connected
+// apps whose credential is an OAuth access token instead of a pasted key.
+//
+// Providers are configured on the server (client id and secret come from the
+// environment); a skill's .mcp.json only names one ("oauth": "github"). A
+// provider lists the MCP hosts its tokens may be sent to, so a skill pointing
+// at some other host cannot ask for the user's token.
+package oauth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Provider is one OAuth authorization server.
+type Provider struct {
+	Name         string // as referenced from .mcp.json
+	Title        string // shown to the user, e.g. "GitHub"
+	AuthURL      string
+	TokenURL     string
+	ClientID     string
+	ClientSecret string
+	Scopes       []string
+	Hosts        []string // MCP hosts that may receive the token
+	// InstallURL, when set, is where the user picks which resources the app
+	// may reach (a GitHub App's installation page).
+	InstallURL string
+}
+
+// GitHub returns the GitHub provider for a GitHub App (or OAuth App) with
+// these credentials. appSlug is optional; with it, users are sent on to
+// install the app on their repositories after authorizing.
+func GitHub(clientID, clientSecret, appSlug string) *Provider {
+	p := &Provider{
+		Name:         "github",
+		Title:        "GitHub",
+		AuthURL:      "https://github.com/login/oauth/authorize",
+		TokenURL:     "https://github.com/login/oauth/access_token",
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		Hosts:        []string{"api.githubcopilot.com", "api.github.com"},
+	}
+	if appSlug != "" {
+		p.InstallURL = "https://github.com/apps/" + url.PathEscape(appSlug) + "/installations/new"
+	}
+	return p
+}
+
+// AllowsHost reports whether the provider's tokens may be sent to host.
+func (p *Provider) AllowsHost(host string) bool {
+	for _, h := range p.Hosts {
+		if strings.EqualFold(h, host) {
+			return true
+		}
+	}
+	return false
+}
+
+// Token is what the token endpoint returns. Zero times mean "does not expire".
+type Token struct {
+	Access        string    `json:"access"`
+	Refresh       string    `json:"refresh,omitempty"`
+	Expiry        time.Time `json:"expiry,omitempty"`
+	RefreshExpiry time.Time `json:"refresh_expiry,omitempty"`
+}
+
+// Expired reports whether the access token is expired or about to be.
+func (t Token) Expired(now time.Time) bool {
+	return !t.Expiry.IsZero() && now.Add(5*time.Minute).After(t.Expiry)
+}
+
+// Usable reports whether the token works now or can be refreshed.
+func (t Token) Usable(now time.Time) bool {
+	if t.Access == "" {
+		return false
+	}
+	if !t.Expired(now) {
+		return true
+	}
+	return t.Refresh != "" && (t.RefreshExpiry.IsZero() || now.Before(t.RefreshExpiry))
+}
+
+// AuthorizeURL is where the user's browser goes to grant access.
+func (p *Provider) AuthorizeURL(state, redirect, verifier string) string {
+	q := url.Values{
+		"client_id":             {p.ClientID},
+		"redirect_uri":          {redirect},
+		"state":                 {state},
+		"response_type":         {"code"},
+		"code_challenge":        {challenge(verifier)},
+		"code_challenge_method": {"S256"},
+	}
+	if len(p.Scopes) > 0 {
+		q.Set("scope", strings.Join(p.Scopes, " "))
+	}
+	return p.AuthURL + "?" + q.Encode()
+}
+
+// Exchange trades an authorization code for a token.
+func (p *Provider) Exchange(ctx context.Context, hc *http.Client, code, redirect, verifier string) (Token, error) {
+	return p.token(ctx, hc, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {redirect},
+		"code_verifier": {verifier},
+	})
+}
+
+// Refresh gets a new access token with a refresh token. ErrRevoked means the
+// user has to authorize again.
+func (p *Provider) Refresh(ctx context.Context, hc *http.Client, refresh string) (Token, error) {
+	return p.token(ctx, hc, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+}
+
+// ErrRevoked is returned when the provider rejects a code or refresh token.
+var ErrRevoked = errors.New("授权已失效")
+
+func (p *Provider) token(ctx context.Context, hc *http.Client, form url.Values) (Token, error) {
+	form.Set("client_id", p.ClientID)
+	form.Set("client_secret", p.ClientSecret)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return Token{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return Token{}, fmt.Errorf("连接 %s 失败：%w", p.Title, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	// GitHub answers errors with 200 and an "error" field; others use 400.
+	var r struct {
+		AccessToken           string `json:"access_token"`
+		RefreshToken          string `json:"refresh_token"`
+		ExpiresIn             int64  `json:"expires_in"`
+		RefreshTokenExpiresIn int64  `json:"refresh_token_expires_in"`
+		Error                 string `json:"error"`
+		ErrorDescription      string `json:"error_description"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return Token{}, fmt.Errorf("%s 返回了无法识别的内容（HTTP %d）", p.Title, resp.StatusCode)
+	}
+	if r.Error != "" || r.AccessToken == "" {
+		if r.Error == "bad_verification_code" || r.Error == "invalid_grant" || r.Error == "bad_refresh_token" {
+			return Token{}, ErrRevoked
+		}
+		msg := r.ErrorDescription
+		if msg == "" {
+			msg = r.Error
+		}
+		if msg == "" {
+			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		return Token{}, fmt.Errorf("%s 拒绝了授权：%s", p.Title, msg)
+	}
+	now := time.Now()
+	t := Token{Access: r.AccessToken, Refresh: r.RefreshToken}
+	if r.ExpiresIn > 0 {
+		t.Expiry = now.Add(time.Duration(r.ExpiresIn) * time.Second)
+	}
+	if r.RefreshTokenExpiresIn > 0 {
+		t.RefreshExpiry = now.Add(time.Duration(r.RefreshTokenExpiresIn) * time.Second)
+	}
+	return t, nil
+}
+
+// Flow is an authorization in progress, keyed by its state parameter.
+type Flow struct {
+	UserID   string
+	Skill    string
+	Verifier string
+	at       time.Time
+}
+
+// Flows keeps pending authorizations in memory for flowTTL; a restart drops
+// them and the user simply starts again.
+type Flows struct {
+	mu sync.Mutex
+	m  map[string]Flow
+}
+
+const flowTTL = 15 * time.Minute
+
+func NewFlows() *Flows { return &Flows{m: map[string]Flow{}} }
+
+// Start records a new flow and returns its state and PKCE verifier.
+func (f *Flows) Start(userID, skill string) (state, verifier string) {
+	state, verifier = random(24), random(48)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	for k, v := range f.m {
+		if now.Sub(v.at) > flowTTL {
+			delete(f.m, k)
+		}
+	}
+	f.m[state] = Flow{UserID: userID, Skill: skill, Verifier: verifier, at: now}
+	return state, verifier
+}
+
+// Take removes and returns the flow for state; each state works once.
+func (f *Flows) Take(state string) (Flow, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fl, ok := f.m[state]
+	delete(f.m, state)
+	if !ok || time.Since(fl.at) > flowTTL {
+		return Flow{}, false
+	}
+	return fl, true
+}
+
+func random(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func challenge(verifier string) string {
+	h := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+// NeedsInstall reports whether the user still has to install the app before
+// its token can reach any resources. Only GitHub Apps have installations;
+// for other providers, or if the check fails, it reports false.
+func (p *Provider) NeedsInstall(ctx context.Context, hc *http.Client, tok Token) bool {
+	if p.InstallURL == "" || p.Name != "github" {
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.apiBase()+"/user/installations?per_page=1", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+tok.Access)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var r struct {
+		TotalCount *int `json:"total_count"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r) != nil || r.TotalCount == nil {
+		return false
+	}
+	return *r.TotalCount == 0
+}
+
+// APIBase overrides https://api.github.com in tests.
+var APIBase = ""
+
+func (p *Provider) apiBase() string {
+	if APIBase != "" {
+		return APIBase
+	}
+	return "https://api.github.com"
+}

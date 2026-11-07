@@ -51,6 +51,9 @@ type Credential struct {
 	Title string `json:"title"`
 	Help  string `json:"help,omitempty"`
 	URL   string `json:"url,omitempty"` // where to get it
+	// OAuth names a server-configured OAuth provider ("github") that can
+	// fill this value by having the user authorize in the browser.
+	OAuth string `json:"oauth,omitempty"`
 }
 
 var (
@@ -72,6 +75,7 @@ func Parse(data []byte) (*Config, error) {
 			Title string `json:"title"`
 			Help  string `json:"help"`
 			URL   string `json:"url"`
+			OAuth string `json:"oauth"`
 		} `json:"credentials"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -110,7 +114,7 @@ func Parse(data []byte) (*Config, error) {
 	sort.Slice(c.Servers, func(i, j int) bool { return c.Servers[i].Name < c.Servers[j].Name })
 	for v := range vars {
 		d := raw.Credentials[v]
-		cr := Credential{Name: v, Title: strings.TrimSpace(d.Title), Help: strings.TrimSpace(d.Help), URL: d.URL}
+		cr := Credential{Name: v, Title: strings.TrimSpace(d.Title), Help: strings.TrimSpace(d.Help), URL: d.URL, OAuth: strings.TrimSpace(d.OAuth)}
 		if cr.Title == "" {
 			cr.Title = v
 		}
@@ -118,6 +122,20 @@ func Parse(data []byte) (*Config, error) {
 	}
 	sort.Slice(c.Credentials, func(i, j int) bool { return c.Credentials[i].Name < c.Credentials[j].Name })
 	return c, nil
+}
+
+// Uses reports whether the server's url or headers reference ${name}.
+func (s *Server) Uses(name string) bool {
+	ref := "${" + name + "}"
+	if strings.Contains(s.URL, ref) {
+		return true
+	}
+	for _, v := range s.Headers {
+		if strings.Contains(v, ref) {
+			return true
+		}
+	}
+	return false
 }
 
 // Missing lists the credentials values lacks.

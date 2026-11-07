@@ -12,8 +12,9 @@
   "credentials": {
     "GITHUB_TOKEN": {
       "title": "GitHub 访问令牌",
-      "help": "在 GitHub「Settings → Developer settings → Fine-grained tokens」新建令牌：Repository access 选要给 Bot 用的仓库，权限至少给 Contents、Issues、Pull requests（只读或读写按需），Metadata 会自动带上只读。令牌只加密保存在服务器上，不会发给模型。",
-      "url": "https://github.com/settings/personal-access-tokens/new"
+      "help": "服务端配置了 GitHub 授权时，点「连接」在浏览器里授权即可，不用填这里。否则在 GitHub「Settings → Developer settings → Fine-grained tokens」新建令牌：Repository access 选要给 Bot 用的仓库，权限至少给 Contents、Issues、Pull requests（只读或读写按需），Metadata 会自动带上只读。令牌只加密保存在服务器上，不会发给模型。",
+      "url": "https://github.com/settings/personal-access-tokens/new",
+      "oauth": "github"
     }
   }
 }

@@ -18,6 +18,7 @@ import (
 	"icedot.local/server/internal/httpapi"
 	"icedot.local/server/internal/llm"
 	"icedot.local/server/internal/mcp"
+	"icedot.local/server/internal/oauth"
 	"icedot.local/server/internal/sandbox"
 	"icedot.local/server/internal/secret"
 	"icedot.local/server/internal/skills"
@@ -109,11 +110,20 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("SANDBOX_ALLOW_CIDRS: %w", err)
 	}
 	opts.Connectors = agent.NewConnectors(st, box, mcp.SafeHTTPClient(allow, 3*time.Minute))
+	switch {
+	case cfg.GitHubClientID == "" || cfg.GitHubSecret == "":
+	case cfg.PublicURL == "":
+		log.Warn("GITHUB_CLIENT_ID is set but PUBLIC_URL is not; GitHub authorization is disabled")
+	default:
+		opts.Connectors.SetOAuth(oauth.GitHub(cfg.GitHubClientID, cfg.GitHubSecret, cfg.GitHubAppSlug))
+		log.Info("oauth", "provider", "github", "callback", cfg.PublicURL+"/api/oauth/callback")
+	}
 
 	fs := &files.Service{Dir: filepath.Join(cfg.DataDir, "files"), Store: st}
 	runner := agent.NewRunner(st, fs, provider, images, opts, log)
 	api := httpapi.New(st, fs, runner, log)
 	api.Registration = cfg.Registration
+	api.PublicURL = cfg.PublicURL
 	log.Info("registration", "mode", cfg.Registration)
 	srv := &http.Server{
 		Addr:              cfg.Addr,

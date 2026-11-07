@@ -17,6 +17,7 @@ import (
 	"icedot.local/server/internal/ids"
 	"icedot.local/server/internal/llm"
 	"icedot.local/server/internal/mcp"
+	"icedot.local/server/internal/oauth"
 	"icedot.local/server/internal/secret"
 	"icedot.local/server/internal/skills"
 	"icedot.local/server/internal/store"
@@ -38,7 +39,14 @@ type Connectors struct {
 
 	mu    sync.Mutex
 	cache map[string]*connEntry
+
+	providers map[string]*oauth.Provider
+	refreshMu sync.Mutex // one token refresh at a time
 }
+
+// oauthKey holds the sealed OAuth token next to the credential values. The
+// colon keeps it out of reach of ${VAR} references in .mcp.json.
+const oauthKey = "oauth:token"
 
 type connEntry struct {
 	client *mcp.Client
@@ -53,8 +61,154 @@ func NewConnectors(st *store.Store, box *secret.Box, hc *http.Client) *Connector
 	return &Connectors{store: st, box: box, http: hc, cache: map[string]*connEntry{}}
 }
 
-// Values returns the credentials a user saved for a skill (empty if none).
-func (c *Connectors) Values(ctx context.Context, userID, skill string) (map[string]string, error) {
+// SetOAuth registers the OAuth providers skills may name in .mcp.json.
+func (c *Connectors) SetOAuth(ps ...*oauth.Provider) {
+	c.providers = map[string]*oauth.Provider{}
+	for _, p := range ps {
+		c.providers[p.Name] = p
+	}
+}
+
+// OAuth returns the provider that can connect s by browser authorization:
+// the skill needs exactly one credential, marked "oauth", for a configured
+// provider, and every server that uses it must be one of the provider's
+// hosts. Otherwise nil, and the user pastes the value instead.
+func (c *Connectors) OAuth(s *skills.Skill) *oauth.Provider {
+	if s.Connector == nil || len(s.Connector.Credentials) != 1 {
+		return nil
+	}
+	cr := s.Connector.Credentials[0]
+	p := c.providers[cr.OAuth]
+	if p == nil {
+		return nil
+	}
+	for _, srv := range s.Connector.Servers {
+		if srv.Uses(cr.Name) && !p.AllowsHost(srv.Host) {
+			return nil
+		}
+	}
+	return p
+}
+
+// SaveToken checks an OAuth token by listing every server's tools, then
+// stores it as the skill's credential.
+func (c *Connectors) SaveToken(ctx context.Context, userID string, s *skills.Skill, tok oauth.Token) error {
+	if c.OAuth(s) == nil {
+		return errors.New("这个技能不能用授权方式连接")
+	}
+	tb, _ := json.Marshal(tok)
+	values := map[string]string{s.Connector.Credentials[0].Name: tok.Access, oauthKey: string(tb)}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for _, srv := range s.Connector.Servers {
+		if _, err := mcp.NewClient(srv.Fill(values), c.http).ListTools(ctx); err != nil {
+			return fmt.Errorf("连接 %s 失败：%w", srv.Name, err)
+		}
+	}
+	if err := c.put(ctx, userID, s.Name, values); err != nil {
+		return err
+	}
+	c.forget(userID, s.Name)
+	return nil
+}
+
+// Authorize finishes a browser authorization: it trades the code for a
+// token and saves it. It reports whether the user should go on to install
+// the app (a GitHub App with no installations yet).
+func (c *Connectors) Authorize(ctx context.Context, userID string, s *skills.Skill, code, redirect, verifier string) (needsInstall bool, err error) {
+	p := c.OAuth(s)
+	if p == nil {
+		return false, errors.New("这个技能不能用授权方式连接")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	tok, err := p.Exchange(ctx, c.http, code, redirect, verifier)
+	if errors.Is(err, oauth.ErrRevoked) {
+		return false, errors.New("授权码已失效，请回到 App 重新连接")
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := c.SaveToken(ctx, userID, s, tok); err != nil {
+		return false, err
+	}
+	return p.NeedsInstall(ctx, c.http, tok), nil
+}
+
+func (c *Connectors) put(ctx context.Context, userID, skill string, values map[string]string) error {
+	plain, _ := json.Marshal(values)
+	return c.store.SetCredentials(ctx, userID, skill, c.box.Seal(plain))
+}
+
+func storedToken(values map[string]string) (oauth.Token, bool) {
+	raw, ok := values[oauthKey]
+	if !ok {
+		return oauth.Token{}, false
+	}
+	var t oauth.Token
+	return t, json.Unmarshal([]byte(raw), &t) == nil
+}
+
+// Values returns the credentials a user saved for a skill (empty if none),
+// refreshing an expired OAuth token first.
+func (c *Connectors) Values(ctx context.Context, userID string, s *skills.Skill) (map[string]string, error) {
+	v, err := c.stored(ctx, userID, s.Name)
+	if err != nil {
+		return nil, err
+	}
+	if tok, ok := storedToken(v); ok && tok.Expired(time.Now()) {
+		return c.refresh(ctx, userID, s)
+	}
+	return v, nil
+}
+
+// refresh renews the skill's OAuth token. If the provider says the grant is
+// gone, the credentials are deleted so the app shows 未连接.
+func (c *Connectors) refresh(ctx context.Context, userID string, s *skills.Skill) (map[string]string, error) {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	v, err := c.stored(ctx, userID, s.Name) // another call may have refreshed meanwhile
+	if err != nil {
+		return nil, err
+	}
+	tok, ok := storedToken(v)
+	if !ok || !tok.Expired(time.Now()) {
+		return v, nil
+	}
+	p := c.OAuth(s)
+	if p == nil {
+		return nil, errors.New("服务端没有配置这个应用的授权，请在「技能」页面重新连接")
+	}
+	expired := fmt.Errorf("%s 授权已过期，请在「技能」页面重新连接「%s」", p.Title, s.Title)
+	if !tok.Usable(time.Now()) {
+		c.Delete(ctx, userID, s.Name)
+		return nil, expired
+	}
+	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	nt, err := p.Refresh(rctx, c.http, tok.Refresh)
+	if errors.Is(err, oauth.ErrRevoked) {
+		c.Delete(ctx, userID, s.Name)
+		return nil, expired
+	}
+	if err != nil {
+		return nil, err
+	}
+	if nt.Refresh == "" { // some providers keep the old refresh token
+		nt.Refresh, nt.RefreshExpiry = tok.Refresh, tok.RefreshExpiry
+	}
+	tb, _ := json.Marshal(nt)
+	v[s.Connector.Credentials[0].Name] = nt.Access
+	v[oauthKey] = string(tb)
+	if err := c.put(ctx, userID, s.Name, v); err != nil {
+		return nil, err
+	}
+	c.forget(userID, s.Name)
+	return v, nil
+}
+
+// stored returns the saved values as they are (empty if none).
+func (c *Connectors) stored(ctx context.Context, userID, skill string) (map[string]string, error) {
 	sealed, err := c.store.Credentials(ctx, userID, skill)
 	if errors.Is(err, store.ErrNotFound) {
 		return map[string]string{}, nil
@@ -75,8 +229,14 @@ func (c *Connectors) Connected(ctx context.Context, userID string, s *skills.Ski
 	if s.Connector == nil || len(s.Connector.Credentials) == 0 {
 		return true
 	}
-	v, err := c.Values(ctx, userID, s.Name)
-	return err == nil && len(s.Connector.Missing(v)) == 0
+	v, err := c.stored(ctx, userID, s.Name)
+	if err != nil || len(s.Connector.Missing(v)) > 0 {
+		return false
+	}
+	if tok, ok := storedToken(v); ok {
+		return tok.Usable(time.Now())
+	}
+	return true
 }
 
 // Save checks the values by listing every server's tools, then stores them.
@@ -100,8 +260,7 @@ func (c *Connectors) Save(ctx context.Context, userID string, s *skills.Skill, v
 			return fmt.Errorf("连接 %s 失败：%w", srv.Name, err)
 		}
 	}
-	plain, _ := json.Marshal(clean)
-	if err := c.store.SetCredentials(ctx, userID, s.Name, c.box.Seal(plain)); err != nil {
+	if err := c.put(ctx, userID, s.Name, clean); err != nil {
 		return err
 	}
 	c.forget(userID, s.Name)
@@ -173,7 +332,7 @@ func (t connTool) modelName() string {
 
 // serverTools lists the tools of every server of a connected skill.
 func (c *Connectors) serverTools(ctx context.Context, userID string, s *skills.Skill) ([]connTool, []string, error) {
-	values, err := c.Values(ctx, userID, s.Name)
+	values, err := c.Values(ctx, userID, s)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -201,7 +360,7 @@ var errNotConnected = errors.New("not connected")
 
 // call runs a tool with the user's current credentials.
 func (c *Connectors) call(ctx context.Context, userID string, t connTool, args json.RawMessage) (string, error) {
-	values, err := c.Values(ctx, userID, t.skill.Name)
+	values, err := c.Values(ctx, userID, t.skill)
 	if err != nil {
 		return "", err
 	}

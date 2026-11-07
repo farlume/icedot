@@ -32,6 +32,9 @@ func (s *Server) withBusy(b *store.Bot) *store.Bot {
 type skillView struct {
 	*skills.Skill
 	Connected *bool `json:"connected,omitempty"`
+	// OAuth is the provider's title ("GitHub") when the user can connect by
+	// authorizing in the browser (POST /api/skills/{name}/oauth).
+	OAuth string `json:"oauth,omitempty"`
 }
 
 func (s *Server) skillView(r *http.Request, sk *skills.Skill) skillView {
@@ -39,6 +42,9 @@ func (s *Server) skillView(r *http.Request, sk *skills.Skill) skillView {
 	if c := s.runner.Connectors(); sk.Connector != nil && c != nil {
 		ok := c.Connected(r.Context(), currentUser(r).ID, sk)
 		v.Connected = &ok
+		if p := c.OAuth(sk); p != nil && s.PublicURL != "" {
+			v.OAuth = p.Title
+		}
 	}
 	return v
 }
