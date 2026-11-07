@@ -119,7 +119,7 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 - 工具标注了 `readOnlyHint: true`，或列在 `autoApprove` 里（`"*"` 表示全部）的，直接执行；其余工具每次调用都要用户确认：工具消息先以 `approval: {id, kind:"mcp_call", status:"pending", tool:{skill, skill_title, server, host, tool, title, description, arguments}}` 推送（`tool_result` 事件），这一轮**原地等待**用户在卡片上允许或拒绝（最长 10 分钟），之后同一条工具消息再次推送最终结果。回复已结束（停止、重启）后再确认 → `approval.status = failed`。
 - 暂不支持 OAuth 授权的服务器（需要公网 HTTPS 回调地址）。
 
-内置示例：`deepwiki`（GitHub 项目文档，无需账号）、`amap`（高德地图，需要用户的 Web 服务 Key）。
+内置示例：`deepwiki`（GitHub 项目文档，无需账号）、`amap`（高德地图，需要用户的 Web 服务 Key）、`github`（读写用户自己的仓库，连 GitHub 官方远程 MCP，凭证放在 `Authorization` 头里，用户填 fine-grained 令牌；`X-MCP-Toolsets` 头限定只开 context/repos/issues/pull_requests，控制工具数量）。
 
 技能只是数据：能力来自技能里的说明和脚本，服务端只提供通用的沙箱执行能力。技能目录在沙箱里只读挂载为 `/skills/<目录名>`，模型按技能说明用 `run_command` 运行其中的脚本（例如 `skills/pdf` 用 Markdown 生成 PDF，`skills/pptx` 用 JSON 生成 PPT）。新增能力只需新增技能目录，不改服务端代码。
 
