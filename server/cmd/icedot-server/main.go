@@ -14,6 +14,7 @@ import (
 
 	"icedot.local/server/internal/agent"
 	"icedot.local/server/internal/config"
+	"icedot.local/server/internal/figma"
 	"icedot.local/server/internal/files"
 	"icedot.local/server/internal/httpapi"
 	"icedot.local/server/internal/llm"
@@ -109,14 +110,26 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("SANDBOX_ALLOW_CIDRS: %w", err)
 	}
-	opts.Connectors = agent.NewConnectors(st, box, mcp.SafeHTTPClient(allow, 3*time.Minute))
+	safe := mcp.SafeHTTPClient(allow, 3*time.Minute)
+	// The built-in Figma connector answers in-process at oauth.FigmaHost.
+	connHTTP := &http.Client{Timeout: safe.Timeout, Transport: figma.Transport(safe.Transport, oauth.FigmaHost, figma.Handler(safe))}
+	opts.Connectors = agent.NewConnectors(st, box, connHTTP)
+	var providers []*oauth.Provider
+	if cfg.GitHubClientID != "" && cfg.GitHubSecret != "" {
+		providers = append(providers, oauth.GitHub(cfg.GitHubClientID, cfg.GitHubSecret, cfg.GitHubAppSlug))
+	}
+	if cfg.FigmaClientID != "" && cfg.FigmaSecret != "" {
+		providers = append(providers, oauth.Figma(cfg.FigmaClientID, cfg.FigmaSecret))
+	}
 	switch {
-	case cfg.GitHubClientID == "" || cfg.GitHubSecret == "":
+	case len(providers) == 0:
 	case cfg.PublicURL == "":
-		log.Warn("GITHUB_CLIENT_ID is set but PUBLIC_URL is not; GitHub authorization is disabled")
+		log.Warn("OAuth client ids are set but PUBLIC_URL is not; browser authorization is disabled")
 	default:
-		opts.Connectors.SetOAuth(oauth.GitHub(cfg.GitHubClientID, cfg.GitHubSecret, cfg.GitHubAppSlug))
-		log.Info("oauth", "provider", "github", "callback", cfg.PublicURL+"/api/oauth/callback")
+		opts.Connectors.SetOAuth(providers...)
+		for _, p := range providers {
+			log.Info("oauth", "provider", p.Name, "callback", cfg.PublicURL+"/api/oauth/callback")
+		}
 	}
 
 	fs := &files.Service{Dir: filepath.Join(cfg.DataDir, "files"), Store: st}

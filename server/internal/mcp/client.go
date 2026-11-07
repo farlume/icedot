@@ -288,7 +288,7 @@ func (c *Client) post(ctx context.Context, body map[string]any, id int64) (*rpcM
 		return nil, &sessionGone{}
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, c.fail("%s 拒绝了访问（HTTP %d）：凭证无效、过期，或需要 OAuth 授权（暂不支持）", c.ep.Server.Name, resp.StatusCode)
+		return nil, c.fail("%s 拒绝了访问（HTTP %d）：凭证无效或已过期，请在「技能」页面重新连接", c.ep.Server.Name, resp.StatusCode)
 	}
 	if id == 0 {
 		if resp.StatusCode >= 300 {

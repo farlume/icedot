@@ -31,6 +31,7 @@ go run ./cmd/icedot-server
 | `PUBLIC_URL` | 空 | 浏览器访问服务端的地址（如 `https://icedot.example.com`），OAuth 回调用 `$PUBLIC_URL/api/oauth/callback` |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | 空 | GitHub App 的 Client ID / Secret。和 `PUBLIC_URL` 一起配置后，`github` 连接应用改为在浏览器里授权；不配时用户粘贴 fine-grained 令牌 |
 | `GITHUB_APP_SLUG` | 空 | GitHub App 的 URL 名（`github.com/apps/<slug>`）。授权后用户还没安装过这个 App 时，引导去选择仓库 |
+| `FIGMA_CLIENT_ID` / `FIGMA_CLIENT_SECRET` | 空 | Figma OAuth 应用。和 `PUBLIC_URL` 一起配置后，`figma` 连接应用改为在浏览器里授权；不配时用户粘贴个人访问令牌 |
 | `MAX_STEPS` | `50` | 每轮最多调用模型次数（最后一次禁止调用工具，让模型总结进度） |
 | `TURN_TIMEOUT` | `20m` | 单轮总时长上限（Go duration 格式），超时后停止并标记为「已超时」 |
 | `ICEDOT_ADDR` / `ICEDOT_DATA_DIR` | `:8080` / `./data` | |
@@ -74,4 +75,4 @@ docker build -t icedot-sandbox:3 server/sandbox \
 
 镜像（约 3.1GB）内有 Python 3.12（weasyprint、python-pptx、python-docx、openpyxl、matplotlib、pandas、pypdf 等）和 uv、Node.js 22（npm、pnpm、yarn）、gcc/g++/make、git、curl、ripgrep、fd、sqlite3、pandoc、ffmpeg、imagemagick、Playwright + Chromium（Python 和 Node 共用同一版本的浏览器）、Noto CJK 字体，以及出口代理 `egress.py`。根文件系统只读，pip / npm -g / uv 的安装和缓存都放在工作区（`.pydeps`、`.npm-global`、`.cache`），所以会一直保留。`NPM_REGISTRY` 构建参数同时成为运行时 npm/pnpm/yarn 的默认源。服务启动时会创建内部网络 `icedot-sandbox` 并（重新）启动代理容器 `icedot-egress`。工作区在 `$ICEDOT_DATA_DIR/workspaces/<bot id>`。
 
-内置技能：`pdf`（Markdown → PDF）、`pptx`（JSON → PPT）、`short-video`（分镜 → 逐镜生成 → ffmpeg 拼接，需要 `VIDEO_MODEL`）、`travel-planner`、`weekly-report`、`meeting-minutes`；连接应用：`deepwiki`（GitHub 项目文档）、`amap`（高德地图，用户填自己的 Key）、`github`（读写自己的仓库：配置了 GitHub App 时在浏览器里授权，否则用户填 fine-grained 令牌，见 docs/api.md「OAuth 授权」）。技能目录里放 `.mcp.json` 就能连接远程 MCP 服务器，见 docs/api.md「连接应用」。新增内置技能：在 `skills/` 下建目录写符合 Agent Skills 规范的 `SKILL.md`（可带 `scripts/` 等），重启服务即可。用户也可以在对话里让 bot 自己安装技能（GitHub 地址，或让 bot 自己写），装在 `$ICEDOT_DATA_DIR/skills/<用户>/` 下，见 docs/api.md「技能」。
+内置技能：`pdf`（Markdown → PDF）、`pptx`（JSON → PPT）、`short-video`（分镜 → 逐镜生成 → ffmpeg 拼接，需要 `VIDEO_MODEL`）、`travel-planner`、`weekly-report`、`meeting-minutes`；连接应用：`deepwiki`（GitHub 项目文档）、`amap`（高德地图，用户填自己的 Key）、`figma`（看设计稿、导出图片：内置连接器，配置了 Figma OAuth 应用时在浏览器里授权，否则填个人访问令牌）、`github`（读写自己的仓库：配置了 GitHub App 时在浏览器里授权，否则用户填 fine-grained 令牌，见 docs/api.md「OAuth 授权」）。技能目录里放 `.mcp.json` 就能连接远程 MCP 服务器，见 docs/api.md「连接应用」。新增内置技能：在 `skills/` 下建目录写符合 Agent Skills 规范的 `SKILL.md`（可带 `scripts/` 等），重启服务即可。用户也可以在对话里让 bot 自己安装技能（GitHub 地址，或让 bot 自己写），装在 `$ICEDOT_DATA_DIR/skills/<用户>/` 下，见 docs/api.md「技能」。

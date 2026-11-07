@@ -38,6 +38,8 @@ type Config struct {
 	GitHubClientID string        // GITHUB_CLIENT_ID: GitHub App (or OAuth App) for the github connected app
 	GitHubSecret   string        // GITHUB_CLIENT_SECRET
 	GitHubAppSlug  string        // GITHUB_APP_SLUG: optional; sends users on to install the app on their repos
+	FigmaClientID  string        // FIGMA_CLIENT_ID: Figma OAuth app for the figma connected app
+	FigmaSecret    string        // FIGMA_CLIENT_SECRET
 }
 
 func FromEnv() Config {
@@ -66,6 +68,8 @@ func FromEnv() Config {
 		GitHubClientID: os.Getenv("GITHUB_CLIENT_ID"),
 		GitHubSecret:   os.Getenv("GITHUB_CLIENT_SECRET"),
 		GitHubAppSlug:  os.Getenv("GITHUB_APP_SLUG"),
+		FigmaClientID:  os.Getenv("FIGMA_CLIENT_ID"),
+		FigmaSecret:    os.Getenv("FIGMA_CLIENT_SECRET"),
 	}
 	c.ImageBaseURL = env("IMAGE_BASE_URL", c.LLMBaseURL)
 	c.ImageAPIKey = env("IMAGE_API_KEY", c.LLMAPIKey)

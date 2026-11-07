@@ -36,6 +36,12 @@ type Provider struct {
 	// InstallURL, when set, is where the user picks which resources the app
 	// may reach (a GitHub App's installation page).
 	InstallURL string
+	// BasicAuth sends the client credentials in an Authorization: Basic
+	// header instead of the form body (Figma accepts only that).
+	BasicAuth bool
+	// RefreshURL, when set, is where refresh_token requests go instead of
+	// TokenURL.
+	RefreshURL string
 }
 
 // GitHub returns the GitHub provider for a GitHub App (or OAuth App) with
@@ -56,6 +62,27 @@ func GitHub(clientID, clientSecret, appSlug string) *Provider {
 	}
 	return p
 }
+
+// Figma returns the Figma provider for an OAuth app with these credentials.
+// Its tokens only go to the built-in Figma connector, which calls the REST
+// API itself.
+func Figma(clientID, clientSecret string) *Provider {
+	return &Provider{
+		Name:         "figma",
+		Title:        "Figma",
+		AuthURL:      "https://www.figma.com/oauth",
+		TokenURL:     "https://api.figma.com/v1/oauth/token",
+		RefreshURL:   "https://api.figma.com/v1/oauth/refresh",
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		Scopes:       []string{"current_user:read", "file_content:read"}, // /v1/me checks the token when connecting
+		Hosts:        []string{FigmaHost},
+		BasicAuth:    true,
+	}
+}
+
+// FigmaHost is the in-process host of the built-in Figma connector.
+const FigmaHost = "figma.icedot.internal"
 
 // AllowsHost reports whether the provider's tokens may be sent to host.
 func (p *Provider) AllowsHost(host string) bool {
@@ -109,7 +136,7 @@ func (p *Provider) AuthorizeURL(state, redirect, verifier string) string {
 
 // Exchange trades an authorization code for a token.
 func (p *Provider) Exchange(ctx context.Context, hc *http.Client, code, redirect, verifier string) (Token, error) {
-	return p.token(ctx, hc, url.Values{
+	return p.token(ctx, hc, p.TokenURL, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
 		"redirect_uri":  {redirect},
@@ -120,50 +147,59 @@ func (p *Provider) Exchange(ctx context.Context, hc *http.Client, code, redirect
 // Refresh gets a new access token with a refresh token. ErrRevoked means the
 // user has to authorize again.
 func (p *Provider) Refresh(ctx context.Context, hc *http.Client, refresh string) (Token, error) {
-	return p.token(ctx, hc, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+	endpoint := p.TokenURL
+	if p.RefreshURL != "" {
+		endpoint = p.RefreshURL
+	}
+	return p.token(ctx, hc, endpoint, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
 }
 
 // ErrRevoked is returned when the provider rejects a code or refresh token.
 var ErrRevoked = errors.New("授权已失效")
 
-func (p *Provider) token(ctx context.Context, hc *http.Client, form url.Values) (Token, error) {
-	form.Set("client_id", p.ClientID)
-	form.Set("client_secret", p.ClientSecret)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
+func (p *Provider) token(ctx context.Context, hc *http.Client, endpoint string, form url.Values) (Token, error) {
+	if !p.BasicAuth {
+		form.Set("client_id", p.ClientID)
+		form.Set("client_secret", p.ClientSecret)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return Token{}, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	if p.BasicAuth {
+		req.SetBasicAuth(url.QueryEscape(p.ClientID), url.QueryEscape(p.ClientSecret))
+	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return Token{}, fmt.Errorf("连接 %s 失败：%w", p.Title, err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	// GitHub answers errors with 200 and an "error" field; others use 400.
+	// GitHub answers errors with 200 and an "error" string; Figma with a
+	// status code and "error": true plus "message".
 	var r struct {
-		AccessToken           string `json:"access_token"`
-		RefreshToken          string `json:"refresh_token"`
-		ExpiresIn             int64  `json:"expires_in"`
-		RefreshTokenExpiresIn int64  `json:"refresh_token_expires_in"`
-		Error                 string `json:"error"`
-		ErrorDescription      string `json:"error_description"`
+		AccessToken           string          `json:"access_token"`
+		RefreshToken          string          `json:"refresh_token"`
+		ExpiresIn             int64           `json:"expires_in"`
+		RefreshTokenExpiresIn int64           `json:"refresh_token_expires_in"`
+		Error                 json.RawMessage `json:"error"`
+		ErrorDescription      string          `json:"error_description"`
+		Message               string          `json:"message"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
 		return Token{}, fmt.Errorf("%s 返回了无法识别的内容（HTTP %d）", p.Title, resp.StatusCode)
 	}
-	if r.Error != "" || r.AccessToken == "" {
-		if r.Error == "bad_verification_code" || r.Error == "invalid_grant" || r.Error == "bad_refresh_token" {
+	var code string
+	json.Unmarshal(r.Error, &code)
+	if r.AccessToken == "" || code != "" {
+		refreshing := form.Get("grant_type") == "refresh_token"
+		if code == "bad_verification_code" || code == "invalid_grant" || code == "bad_refresh_token" ||
+			(refreshing && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized)) {
 			return Token{}, ErrRevoked
 		}
-		msg := r.ErrorDescription
-		if msg == "" {
-			msg = r.Error
-		}
-		if msg == "" {
-			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		}
+		msg := firstOf(r.ErrorDescription, r.Message, code, fmt.Sprintf("HTTP %d", resp.StatusCode))
 		return Token{}, fmt.Errorf("%s 拒绝了授权：%s", p.Title, msg)
 	}
 	now := time.Now()
@@ -221,6 +257,15 @@ func (f *Flows) Take(state string) (Flow, bool) {
 		return Flow{}, false
 	}
 	return fl, true
+}
+
+func firstOf(s ...string) string {
+	for _, v := range s {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func random(n int) string {

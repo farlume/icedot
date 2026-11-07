@@ -128,7 +128,7 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 "credentials": {"GITHUB_TOKEN": {"title": "GitHub 访问令牌", "oauth": "github", "help": "…", "url": "…"}}
 ```
 
-- 提供方在服务端配置（Client ID/Secret 来自环境变量，不在技能里），目前内置 `github`。条件：技能只有这一个凭证、提供方已配置、设置了 `PUBLIC_URL`，且所有用到该变量的服务器主机都在提供方的白名单里（github：`api.githubcopilot.com`、`api.github.com`），防止技能把用户的令牌发到别处。不满足时退回手填。
+- 提供方在服务端配置（Client ID/Secret 来自环境变量，不在技能里），目前内置 `github` 和 `figma`。条件：技能只有这一个凭证、提供方已配置、设置了 `PUBLIC_URL`，且所有用到该变量的服务器主机都在提供方的白名单里（github：`api.githubcopilot.com`、`api.github.com`；figma：`figma.icedot.internal`），防止技能把用户的令牌发到别处。不满足时退回手填。
 - 流程：客户端 `POST /api/skills/{name}/oauth` 拿到授权地址 → 系统浏览器打开 → 用户同意 → 浏览器回到 `/api/oauth/callback` → 服务端用授权码（带 PKCE）换令牌，像手填一样先连接验证再加密保存 → 客户端每 2 秒拉一次 `/api/skills`，`connected` 变 true 即完成。
 - 令牌带过期时间的（GitHub App 的用户令牌 8 小时），服务端在过期前 5 分钟内使用时用 refresh token 自动续期；续期被拒（用户撤销了授权、refresh token 过期）时删除凭证，技能变回未连接，模型会提示用户重新连接。
 - 手填的方式仍然可用（`PUT .../connection`），比如没有公网地址的自建部署。
@@ -142,7 +142,15 @@ skills：字符串数组＝只启用这些技能（`[]` 表示不用技能）；
 - GitHub App 的用户令牌只能访问用户安装了这个 App 的仓库。授权后服务端检查用户的安装数，为 0 且配置了 `GITHUB_APP_SLUG` 时，结果页给出「选择仓库」按钮，跳到安装页。用户以后要增减仓库，在 GitHub 的 Settings → Applications → Installed GitHub Apps 里调整。
 - 也可以用 OAuth App 代替（同样的 Client ID/Secret，不填 `GITHUB_APP_SLUG`），但 OAuth App 的令牌不过期、权限按 scope 而不是按仓库，且默认没有 scope，只能读公开信息，不推荐。
 
-内置示例：`deepwiki`（GitHub 项目文档，无需账号）、`amap`（高德地图，需要用户的 Web 服务 Key）、`github`（读写用户自己的仓库，连 GitHub 官方远程 MCP，凭证放在 `Authorization` 头里，用户填 fine-grained 令牌；`X-MCP-Toolsets` 头限定只开 context/repos/issues/pull_requests，控制工具数量）。
+#### 内置 Figma 连接器
+
+Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里的客户端，自建的 OAuth 应用拿不到 `mcp:connect` 权限，所以 icedot 自带一个只读的 Figma MCP 服务器（`internal/figma`），用 REST API 实现三个工具：`get_file`（页面和顶层画板）、`get_nodes`（图层树、文字、字号、纯色）、`export_images`（渲染成 PNG/JPG/SVG/PDF，返回 30 天有效的地址，模型在沙箱里下载后 `deliver_file`）。
+
+- `skills/figma/.mcp.json` 指向 `https://figma.icedot.internal/mcp`。这个主机不走网络：连接器的 HTTP 客户端把它路由给进程内的处理器，其余照常（凭证填充、缓存、确认）。处理器再用公网限制的客户端调 `api.figma.com`。
+- 凭证：OAuth 令牌（`Authorization: Bearer`），或用户粘贴的个人访问令牌（`figd_` 开头，改用 `X-Figma-Token` 头）。列工具时先调 `/v1/me` 校验令牌，连接时就能发现无效令牌。
+- 配置 OAuth：在 https://www.figma.com/developers/apps 新建应用，**Callback URL** 填 `$PUBLIC_URL/api/oauth/callback`，**Scopes** 勾 `current_user:read`（连接时校验令牌用）和 `file_content:read`；把 Client ID / Secret 填进 `FIGMA_CLIENT_ID`、`FIGMA_CLIENT_SECRET`。Figma 的令牌接口只接受 Basic 认证头传客户端凭证，刷新走 `/v1/oauth/refresh`（`oauth.Figma` 已处理）。
+
+内置示例：`deepwiki`（GitHub 项目文档，无需账号）、`amap`（高德地图，需要用户的 Web 服务 Key）、`figma`（看设计稿、导出图片，见下文「内置 Figma 连接器」）、`github`（读写用户自己的仓库，连 GitHub 官方远程 MCP，凭证放在 `Authorization` 头里，用户填 fine-grained 令牌；`X-MCP-Toolsets` 头限定只开 context/repos/issues/pull_requests，控制工具数量）。
 
 技能只是数据：能力来自技能里的说明和脚本，服务端只提供通用的沙箱执行能力。技能目录在沙箱里只读挂载为 `/skills/<目录名>`，模型按技能说明用 `run_command` 运行其中的脚本（例如 `skills/pdf` 用 Markdown 生成 PDF，`skills/pptx` 用 JSON 生成 PPT）。新增能力只需新增技能目录，不改服务端代码。
 
