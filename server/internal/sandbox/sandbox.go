@@ -60,8 +60,7 @@ type Docker struct {
 }
 
 const (
-	maxOutput        = 12 << 10 // bytes of stdout+stderr returned to the model
-	maxWorkspaceFile = 10 << 20
+	maxOutput = 12 << 10 // bytes of stdout+stderr returned to the model
 )
 
 // New checks that Docker answers and the image exists.
@@ -263,8 +262,8 @@ func (d *Docker) WriteFile(botID, rel string, data []byte) (string, error) {
 	return rel, os.WriteFile(p, data, 0o666)
 }
 
-// ReadFile reads a workspace file (up to 10 MB).
-func (d *Docker) ReadFile(botID, rel string) ([]byte, string, error) {
+// ReadFile reads a workspace file of at most max bytes.
+func (d *Docker) ReadFile(botID, rel string, max int64) ([]byte, string, error) {
 	p, rel, err := d.resolve(botID, rel)
 	if err != nil {
 		return nil, "", err
@@ -276,8 +275,8 @@ func (d *Docker) ReadFile(botID, rel string) ([]byte, string, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, "", fmt.Errorf("不是普通文件：%s", rel) // also refuses symlinks planted by commands
 	}
-	if fi.Size() > maxWorkspaceFile {
-		return nil, "", fmt.Errorf("文件过大（%d 字节，上限 10MB）", fi.Size())
+	if fi.Size() > max {
+		return nil, "", fmt.Errorf("文件过大（%.1f MB，上限 %d MB）", float64(fi.Size())/(1<<20), max>>20)
 	}
 	data, err := os.ReadFile(p)
 	return data, rel, err

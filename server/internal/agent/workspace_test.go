@@ -38,11 +38,14 @@ func (f *fakeSandbox) WriteFile(botID, rel string, data []byte) (string, error) 
 	f.files[rel] = data
 	return rel, nil
 }
-func (f *fakeSandbox) ReadFile(botID, rel string) ([]byte, string, error) {
+func (f *fakeSandbox) ReadFile(botID, rel string, max int64) ([]byte, string, error) {
 	rel = strings.TrimPrefix(rel, "/workspace/")
 	d, ok := f.files[rel]
 	if !ok {
 		return nil, "", errors.New("文件不存在：" + rel)
+	}
+	if int64(len(d)) > max {
+		return nil, "", errors.New("文件过大")
 	}
 	return d, rel, nil
 }
@@ -98,6 +101,15 @@ func TestWorkspaceToolsAndBinaryDelivery(t *testing.T) {
 		t.Fatal("a non-PDF named .pdf must be refused")
 	}
 	// Text delivery still works.
+	// Videos over the 10 MB read limit can still be delivered.
+	mp4 := append([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0, 'i', 's', 'o', 'm', 'm', 'p', '4', '1'}, make([]byte, 12<<20)...)
+	sb.files["out/clip.mp4"] = mp4
+	if res, err := call("deliver_file", `{"path":"out/clip.mp4"}`); err != nil || res.Attachments[0].Mime != "video/mp4" {
+		t.Fatalf("deliver big video: %+v %v", res, err)
+	}
+	if _, err := call("read_file", `{"path":"out/clip.mp4"}`); err == nil || !strings.Contains(err.Error(), "过大") {
+		t.Fatalf("read_file big file: %v", err)
+	}
 	if res, err := call("deliver_file", `{"filename":"n.md","content":"x"}`); err != nil || res.Attachments[0].Mime != "text/markdown" {
 		t.Fatalf("text deliver: %+v %v", res, err)
 	}

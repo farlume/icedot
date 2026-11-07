@@ -42,7 +42,7 @@ func TestRunAndIsolation(t *testing.T) {
 			t.Fatalf("output missing %q: %s", want, res.Output)
 		}
 	}
-	if b, _, err := d.ReadFile("b1", "/workspace/made.txt"); err != nil || strings.TrimSpace(string(b)) != "out" {
+	if b, _, err := d.ReadFile("b1", "/workspace/made.txt", 1<<20); err != nil || strings.TrimSpace(string(b)) != "out" {
 		t.Fatalf("file written in container not visible: %q %v", b, err)
 	}
 
@@ -80,7 +80,7 @@ func TestPathsStayInWorkspace(t *testing.T) {
 	}
 	ws, _ := d.Workspace("b1")
 	os.Symlink("/etc", filepath.Join(ws, "link"))
-	if _, _, err := d.ReadFile("b1", "link/passwd"); err == nil {
+	if _, _, err := d.ReadFile("b1", "link/passwd", 1<<20); err == nil {
 		t.Fatal("symlink escape must be refused")
 	}
 	if _, err := d.Workspace("../x"); err == nil {

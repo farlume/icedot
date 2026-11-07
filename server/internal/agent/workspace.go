@@ -20,7 +20,7 @@ type Sandbox interface {
 	// skills are mounted alongside the built-in ones.
 	Run(ctx context.Context, userID, botID, command string, timeout time.Duration) (*sandbox.Result, error)
 	WriteFile(botID, rel string, data []byte) (string, error)
-	ReadFile(botID, rel string) ([]byte, string, error)
+	ReadFile(botID, rel string, max int64) ([]byte, string, error)
 	List(botID string, limit int) ([]string, error)
 }
 
@@ -97,7 +97,7 @@ func (r *Runner) workspaceTools() []tool {
 			run: func(ctx context.Context, env toolEnv, args json.RawMessage) (ToolResult, error) {
 				var a struct{ Path string }
 				_ = json.Unmarshal(args, &a)
-				data, rel, err := sb.ReadFile(env.bot.ID, a.Path)
+				data, rel, err := sb.ReadFile(env.bot.ID, a.Path, readFileMax)
 				if err != nil {
 					return ToolResult{}, err
 				}
@@ -113,6 +113,10 @@ func (r *Runner) workspaceTools() []tool {
 		},
 	}
 }
+
+// readFileMax caps workspace files read into memory for the model (text,
+// reference images); deliverables may be larger (files.MaxDeliverable).
+const readFileMax = 10 << 20
 
 // workspaceSection lists the workspace for the system prompt.
 func (r *Runner) workspaceSection(botID string) string {
@@ -157,7 +161,7 @@ func (r *Runner) deliverTool() tool {
 				if r.opts.Sandbox == nil {
 					return ToolResult{}, errors.New("没有工作区，请用 filename + content")
 				}
-				d, rel, err := r.opts.Sandbox.ReadFile(env.bot.ID, a.Path)
+				d, rel, err := r.opts.Sandbox.ReadFile(env.bot.ID, a.Path, files.MaxDeliverable)
 				if err != nil {
 					return ToolResult{}, err
 				}

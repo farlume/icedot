@@ -25,6 +25,10 @@ var ErrBusy = errors.New("bot is busy")
 // ErrShutdown interrupts turns when the server exits.
 var ErrShutdown = errors.New("服务重启，这次回复被中断")
 
+// ErrDraining refuses new turns while the server lets running ones finish
+// before it exits.
+var ErrDraining = errors.New("服务正在重启，请稍后再发")
+
 // Event is one SSE event of a turn (see docs/api.md).
 type Event struct {
 	Name string
@@ -61,6 +65,8 @@ type Runner struct {
 	turns   map[string]*turn     // by bot id
 	waiters map[string]chan bool // approvals a running tool waits on, by approval id
 	wg      sync.WaitGroup
+	// draining is set at shutdown: no new turns start.
+	draining bool
 }
 
 func NewRunner(st *store.Store, fs *files.Service, p llm.Provider, img llm.ImageGenerator, opts Options, log *slog.Logger) *Runner {
@@ -185,18 +191,30 @@ func (r *Runner) Stop(botID string) {
 // Wait blocks until every running turn has finished (for shutdown).
 func (r *Runner) Wait() { r.wg.Wait() }
 
-// Shutdown interrupts every running turn (recording it as interrupted, so the
-// history stays well-formed) and waits up to timeout for them to finish. Turns
-// must not outlive the process: a new server may already be taking messages
-// for the same bots.
-func (r *Runner) Shutdown(timeout time.Duration) {
+// Shutdown stops new turns, gives running ones up to grace to finish on
+// their own, then interrupts the rest (recording them as interrupted, so the
+// history stays well-formed) and waits up to timeout. Turns must not outlive
+// the process: a new server may already be taking messages for the same bots.
+func (r *Runner) Shutdown(grace, timeout time.Duration) {
+	r.mu.Lock()
+	r.draining = true
+	n := len(r.turns)
+	r.mu.Unlock()
+	done := make(chan struct{})
+	go func() { r.wg.Wait(); close(done) }()
+	if n > 0 && grace > 0 {
+		r.log.Info("waiting for running turns to finish", "turns", n, "grace", grace)
+		select {
+		case <-done:
+			return
+		case <-time.After(grace):
+		}
+	}
 	r.mu.Lock()
 	for _, t := range r.turns {
 		t.shutdown()
 	}
 	r.mu.Unlock()
-	done := make(chan struct{})
-	go func() { r.wg.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(timeout):
@@ -221,6 +239,11 @@ func (r *Runner) Send(ctx context.Context, userID string, bot *store.Bot, text s
 	tctx, cause := context.WithCancelCause(tctx)
 	t := &turn{cancel: cancel, shutdown: func() { cause(ErrShutdown) }, subs: map[chan Event]struct{}{}}
 	r.mu.Lock()
+	if r.draining {
+		r.mu.Unlock()
+		cancel()
+		return nil, nil, ErrDraining
+	}
 	if _, busy := r.turns[bot.ID]; busy {
 		r.mu.Unlock()
 		cancel()

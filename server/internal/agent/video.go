@@ -111,7 +111,7 @@ func (r *Runner) imageRef(ctx context.Context, env toolEnv, ref string) (string,
 	if sb == nil {
 		return "", errors.New("image 需要是对话里的图片 id")
 	}
-	data, _, err := sb.ReadFile(env.bot.ID, strings.TrimPrefix(ref, "/workspace/"))
+	data, _, err := sb.ReadFile(env.bot.ID, strings.TrimPrefix(ref, "/workspace/"), readFileMax)
 	if err != nil {
 		return "", fmt.Errorf("读取图片失败：%w", err)
 	}

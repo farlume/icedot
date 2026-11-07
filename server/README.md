@@ -28,6 +28,7 @@ go run ./cmd/icedot-server
 | `SANDBOX_NETWORK` | `public` | `public`：经代理访问公网 80/443，拒绝内网/本机/云元数据等地址；`none`：断网 |
 | `SANDBOX_ALLOW_HOSTS` | 空 | 只允许访问这些域名（逗号分隔，含子域名）；空＝任意公网 |
 | `SANDBOX_ALLOW_CIDRS` | 空 | 额外当作公网的地址段。本机 DNS 是代理软件的 fake-IP 模式（域名解析到 198.18.x）时设为 `198.18.0.0/15`，代价是代理软件背后的真实地址检查不到 |
+| `SHUTDOWN_GRACE` | `2m` | 收到 SIGTERM 后，正在进行的回复最多再跑多久：这段时间里新消息返回 `503 restarting`，跑完的正常结束，到时还没完的记为被中断。新进程会等旧进程退出（数据目录锁）再开始服务 |
 | `PUBLIC_URL` | 空 | 浏览器访问服务端的地址（如 `https://icedot.example.com`），OAuth 回调用 `$PUBLIC_URL/api/oauth/callback` |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | 空 | GitHub App 的 Client ID / Secret。和 `PUBLIC_URL` 一起配置后，`github` 连接应用改为在浏览器里授权；不配时用户粘贴 fine-grained 令牌 |
 | `GITHUB_APP_SLUG` | 空 | GitHub App 的 URL 名（`github.com/apps/<slug>`）。授权后用户还没安装过这个 App 时，引导去选择仓库 |

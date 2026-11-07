@@ -43,7 +43,8 @@ func run(log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return err
 	}
-	unlock, err := lockDataDir(cfg.DataDir, 60*time.Second, log)
+	// The previous server may still be letting replies finish (SHUTDOWN_GRACE).
+	unlock, err := lockDataDir(cfg.DataDir, cfg.ShutdownGrace+60*time.Second, log)
 	if err != nil {
 		return err
 	}
@@ -159,10 +160,11 @@ func run(log *slog.Logger) error {
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
-	// Stop turns first: their SSE streams would otherwise hold Shutdown open,
-	// and a turn left running would write history while the next process
-	// already serves the same bots.
-	runner.Shutdown(10 * time.Second)
+	// Settle turns first, while HTTP still serves their streams: new messages
+	// are refused, running replies get SHUTDOWN_GRACE to finish, the rest are
+	// interrupted. A turn left running would write history while the next
+	// process already serves the same bots (it waits for the data-dir lock).
+	runner.Shutdown(cfg.ShutdownGrace, 10*time.Second)
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(sctx)

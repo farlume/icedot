@@ -30,6 +30,7 @@ type Config struct {
 	ContextTokens  int           // CONTEXT_TOKENS: history budget before compaction
 	MaxSteps       int           // MAX_STEPS: model calls per user turn
 	TurnTimeout    time.Duration // TURN_TIMEOUT: wall-clock limit of one turn, e.g. "10m"
+	ShutdownGrace  time.Duration // SHUTDOWN_GRACE: how long running replies may finish on SIGTERM before they are interrupted
 	SandboxImage   string        // SANDBOX_IMAGE: Docker image for run_command; "off" disables the sandbox
 	SandboxNetwork string        // SANDBOX_NETWORK: "public" (default; internet via a proxy that blocks private addresses) or "none"
 	SandboxAllow   string        // SANDBOX_ALLOW_HOSTS: optional comma-separated domains the sandbox may reach
@@ -60,6 +61,7 @@ func FromEnv() Config {
 		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
 		MaxSteps:       envInt("MAX_STEPS", 50),
 		TurnTimeout:    envDuration("TURN_TIMEOUT", 20*time.Minute),
+		ShutdownGrace:  envDuration("SHUTDOWN_GRACE", 2*time.Minute),
 		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:3"),
 		SandboxNetwork: sandboxNetwork(os.Getenv("SANDBOX_NETWORK")),
 		SandboxAllow:   os.Getenv("SANDBOX_ALLOW_HOSTS"),

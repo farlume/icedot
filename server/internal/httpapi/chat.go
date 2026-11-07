@@ -64,6 +64,8 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	events, unsub, err := s.runner.Send(r.Context(), currentUser(r).ID, b, req.Text, req.AttachmentIDs)
 	switch {
+	case errors.Is(err, agent.ErrDraining):
+		writeError(w, http.StatusServiceUnavailable, "restarting", err.Error())
 	case errors.Is(err, agent.ErrBusy):
 		writeError(w, http.StatusConflict, "bot_busy", "Bot 正在回复，请稍候")
 		return

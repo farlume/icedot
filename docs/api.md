@@ -159,7 +159,7 @@ Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/bots/{id}/messages?before={message_id}&limit=50` | 返回 `{messages: [Message] (升序), has_more}`。不带 `before` 时返回最新一页，并把该 bot 标为已读。只返回 user/assistant/tool 消息。 |
-| POST | `/api/bots/{id}/messages` | 请求 `{text, attachment_ids: []}`，响应为 SSE 流（见下）。同一 bot 已在回复中 → `409 bot_busy`。 |
+| POST | `/api/bots/{id}/messages` | 请求 `{text, attachment_ids: []}`，响应为 SSE 流（见下）。同一 bot 已在回复中 → `409 bot_busy`。服务端正在重启（等进行中的回复跑完）→ `503 restarting`，稍后重发。 |
 | POST | `/api/bots/{id}/stop` | 取消正在进行的回复，`204`。 |
 | POST | `/api/bots/{id}/read` | 标为已读，`204`。 |
 | GET | `/api/bots/{id}/search?q=` | 在该 bot 的会话中查找，`{messages: [Message]}`（倒序，最多 50 条）。 |

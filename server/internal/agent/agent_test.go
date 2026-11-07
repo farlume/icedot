@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -264,7 +265,7 @@ func TestShutdownInterruptsTurns(t *testing.T) {
 		code := ""
 		for ev := range ch {
 			if ev.Name == "tool_start" {
-				go r.Shutdown(5 * time.Second)
+				go r.Shutdown(0, 5*time.Second)
 			}
 			if ev.Name == "error" {
 				code, _ = ev.Data.(map[string]any)["code"].(string)
@@ -285,6 +286,69 @@ func TestShutdownInterruptsTurns(t *testing.T) {
 	for _, m := range msgs {
 		if m.Status == store.StatusStreaming {
 			t.Fatalf("left streaming: %+v", m)
+		}
+	}
+}
+
+// gateProvider answers once release is closed (or its context ends).
+type gateProvider struct{ release chan struct{} }
+
+func (g gateProvider) Chat(ctx context.Context, req llm.Request, onText func(string)) (llm.Response, error) {
+	select {
+	case <-g.release:
+		return llm.Response{Text: "写完了"}, nil
+	case <-ctx.Done():
+		return llm.Response{}, ctx.Err()
+	}
+}
+
+// Shutdown lets a running turn finish within the grace period and refuses
+// new ones meanwhile; past the grace period the turn is interrupted.
+func TestShutdownGrace(t *testing.T) {
+	for _, finish := range []bool{true, false} {
+		g := gateProvider{release: make(chan struct{})}
+		r, st, bot := newRunner(t, g, Options{})
+		ch, _, err := r.Send(context.Background(), bot.UserID, bot, "写个攻略", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grace := 300 * time.Millisecond
+		if finish {
+			grace = 5 * time.Second
+		}
+		stopped := make(chan struct{})
+		go func() { r.Shutdown(grace, 5*time.Second); close(stopped) }()
+		// Draining: new turns are refused (Shutdown sets the flag first thing).
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			other := *bot
+			other.ID = "b_other"
+			_, _, err := r.Send(context.Background(), bot.UserID, &other, "在吗", nil)
+			if errors.Is(err, ErrDraining) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("new turn not refused while draining: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if finish {
+			close(g.release)
+		}
+		code := ""
+		for ev := range ch {
+			if ev.Name == "error" {
+				code, _ = ev.Data.(map[string]any)["code"].(string)
+			}
+		}
+		<-stopped
+		msgs, _, _ := st.Messages(context.Background(), bot.ID, "", 50)
+		last := msgs[len(msgs)-1]
+		if finish && (code != "" || last.Text != "写完了" || last.Status != store.StatusComplete) {
+			t.Fatalf("finish within grace: code %q last %+v", code, last)
+		}
+		if !finish && code != "shutdown" {
+			t.Fatalf("past grace: code %q", code)
 		}
 	}
 }
