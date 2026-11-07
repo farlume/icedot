@@ -49,7 +49,19 @@ type Response struct {
 	Reasoning    string
 	ToolCalls    []ToolCall
 	FinishReason string
+	Usage        Usage
 }
+
+// Usage is the token count the provider reports for one call.
+type Usage struct {
+	Prompt     int // input tokens, including cache hits
+	Completion int // output tokens, including reasoning
+	Cached     int // input tokens served from the provider's cache
+}
+
+// Billable is the usage counted against limits: cache hits cost a fraction
+// of normal input, so they are left out.
+func (u Usage) Billable() int { return max(u.Prompt-u.Cached, 0) + u.Completion }
 
 // Provider streams one model call. onText receives visible text deltas.
 // On error the returned Response holds whatever was produced so far.

@@ -75,6 +75,14 @@ type oaChunk struct {
 		} `json:"delta"`
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
+	Usage *struct {
+		PromptTokens         int `json:"prompt_tokens"`
+		CompletionTokens     int `json:"completion_tokens"`
+		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"` // DeepSeek
+		PromptTokensDetails  *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"` // OpenAI, Ark
+	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
@@ -112,6 +120,8 @@ func (o *OpenAI) Chat(ctx context.Context, req Request, onText func(string)) (Re
 		"model":    o.Model,
 		"stream":   true,
 		"messages": toOAMessages(req.Messages),
+		// The last chunk then carries the token usage.
+		"stream_options": map[string]any{"include_usage": true},
 	}
 	if len(req.Tools) > 0 {
 		tools := make([]oaTool, len(req.Tools))
@@ -193,6 +203,12 @@ func (o *OpenAI) Chat(ctx context.Context, req Request, onText func(string)) (Re
 		}
 		if ch.Error != nil {
 			return finish(), errors.New(ch.Error.Message)
+		}
+		if u := ch.Usage; u != nil {
+			out.Usage = Usage{Prompt: u.PromptTokens, Completion: u.CompletionTokens, Cached: u.PromptCacheHitTokens}
+			if d := u.PromptTokensDetails; d != nil && d.CachedTokens > out.Usage.Cached {
+				out.Usage.Cached = d.CachedTokens
+			}
 		}
 		for _, c := range ch.Choices {
 			if c.Delta.Content != nil && *c.Delta.Content != "" {

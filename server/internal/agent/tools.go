@@ -121,6 +121,7 @@ func (r *Runner) tools(bot *store.Bot) []tool {
 		})
 	}
 	ts = append(ts, r.instructionsTool())
+	ts = append(ts, r.taskTools()...)
 	ts = append(ts, r.skillTools()...)
 	if r.images != nil {
 		ts = append(ts, tool{
@@ -132,10 +133,14 @@ func (r *Runner) tools(bot *store.Bot) []tool {
 				if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.Prompt) == "" {
 					return ToolResult{}, errors.New("prompt 不能为空")
 				}
+				if err := r.checkMedia(ctx, env.userID, false); err != nil {
+					return ToolResult{}, err
+				}
 				data, err := r.images.Generate(ctx, a.Prompt, aspectSizes[a.Aspect])
 				if err != nil {
 					return ToolResult{}, err
 				}
+				r.addUsage(env.bot, store.Usage{Model: r.opts.Models.Image, Images: 1})
 				name := imageName(a.Prompt, data)
 				f, err := r.files.SaveDeliverable(ctx, env.userID, name, data)
 				if err != nil {

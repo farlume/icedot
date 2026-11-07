@@ -41,6 +41,17 @@ type Config struct {
 	GitHubAppSlug  string        // GITHUB_APP_SLUG: optional; sends users on to install the app on their repos
 	FigmaClientID  string        // FIGMA_CLIENT_ID: Figma OAuth app for the figma connected app
 	FigmaSecret    string        // FIGMA_CLIENT_SECRET
+	SandboxRuntime string        // SANDBOX_RUNTIME: optional Docker runtime for sandbox commands, e.g. "runsc" (gVisor)
+	JobTimeout     time.Duration // JOB_TIMEOUT: longest a background job may run, default 72h
+
+	BackupDir        string        // BACKUP_DIR: where snapshots go; default <data>/backups (better: another disk)
+	BackupInterval   time.Duration // BACKUP_INTERVAL: time between snapshots, default 24h; "off" disables
+	BackupKeep       int           // BACKUP_KEEP: snapshots kept, default 7
+	BackupWorkspaces bool          // BACKUP_WORKSPACES: also back up the bots' workspaces
+
+	DailyTokens int // DAILY_TOKEN_LIMIT: model tokens per user per day (cache hits not counted); 0 = no limit
+	DailyImages int // DAILY_IMAGE_LIMIT: generated images per user per day; 0 = no limit
+	DailyVideos int // DAILY_VIDEO_LIMIT: generated videos per user per day; 0 = no limit
 }
 
 func FromEnv() Config {
@@ -59,7 +70,7 @@ func FromEnv() Config {
 		Search:         env("SEARCH", "bing"),
 		Registration:   env("REGISTRATION", "invite"),
 		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
-		MaxSteps:       envInt("MAX_STEPS", 50),
+		MaxSteps:       envInt("MAX_STEPS", 40),
 		TurnTimeout:    envDuration("TURN_TIMEOUT", 20*time.Minute),
 		ShutdownGrace:  envDuration("SHUTDOWN_GRACE", 2*time.Minute),
 		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:3"),
@@ -73,6 +84,19 @@ func FromEnv() Config {
 		FigmaClientID:  os.Getenv("FIGMA_CLIENT_ID"),
 		FigmaSecret:    os.Getenv("FIGMA_CLIENT_SECRET"),
 	}
+	c.SandboxRuntime = strings.TrimSpace(os.Getenv("SANDBOX_RUNTIME"))
+	c.JobTimeout = envDuration("JOB_TIMEOUT", 72*time.Hour)
+	c.BackupDir = env("BACKUP_DIR", strings.TrimRight(c.DataDir, "/")+"/backups")
+	c.BackupInterval = envDuration("BACKUP_INTERVAL", 24*time.Hour)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("BACKUP_INTERVAL"))) {
+	case "0", "off", "false", "no", "none":
+		c.BackupInterval = 0
+	}
+	c.BackupKeep = envInt("BACKUP_KEEP", 7)
+	c.BackupWorkspaces = env("BACKUP_WORKSPACES", "false") == "true"
+	c.DailyTokens = envInt("DAILY_TOKEN_LIMIT", 0)
+	c.DailyImages = envInt("DAILY_IMAGE_LIMIT", 0)
+	c.DailyVideos = envInt("DAILY_VIDEO_LIMIT", 0)
 	c.ImageBaseURL = env("IMAGE_BASE_URL", c.LLMBaseURL)
 	c.ImageAPIKey = env("IMAGE_API_KEY", c.LLMAPIKey)
 	c.VideoBaseURL = env("VIDEO_BASE_URL", c.ImageBaseURL)

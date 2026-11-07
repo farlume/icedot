@@ -180,6 +180,12 @@ class IcedotApi(
 
     suspend fun stop(botId: String) = callUnit { http.post(url("/api/bots/$botId/stop")) { auth() } }
 
+    suspend fun tasks(botId: String): TasksResponse =
+        call(TasksResponse.serializer()) { http.get(url("/api/bots/$botId/tasks")) { auth() } }
+
+    suspend fun cancelTask(botId: String, taskId: String) =
+        callUnit { http.delete(url("/api/bots/$botId/tasks/$taskId")) { auth() } }
+
     suspend fun markRead(botId: String) = callUnit { http.post(url("/api/bots/$botId/read")) { auth() } }
 
     suspend fun searchInBot(botId: String, q: String): List<Message> = call(MessagesResponse.serializer()) {

@@ -126,6 +126,50 @@ var migrations = []string{
 		created_at TEXT NOT NULL
 	);
 	ALTER TABLE users ADD COLUMN invite_code TEXT;`,
+	// Model usage per user, bot, local day and model; images and videos are counted per call.
+	`CREATE TABLE usage (
+		user_id TEXT NOT NULL,
+		bot_id TEXT NOT NULL,
+		day TEXT NOT NULL,
+		model TEXT NOT NULL,
+		calls INTEGER NOT NULL DEFAULT 0,
+		prompt_tokens INTEGER NOT NULL DEFAULT 0,
+		completion_tokens INTEGER NOT NULL DEFAULT 0,
+		cached_tokens INTEGER NOT NULL DEFAULT 0,
+		images INTEGER NOT NULL DEFAULT 0,
+		videos INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (user_id, bot_id, day, model)
+	);
+	CREATE INDEX usage_day ON usage(day);`,
+	// Wake-ups a bot set for itself, and long commands it runs in the background.
+	`CREATE TABLE schedules (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+		prompt TEXT NOT NULL,
+		next_at TEXT NOT NULL,
+		every_minutes INTEGER NOT NULL DEFAULT 0,
+		max_runs INTEGER NOT NULL DEFAULT 0,
+		runs INTEGER NOT NULL DEFAULT 0,
+		last_run_at TEXT,
+		status TEXT NOT NULL DEFAULT 'active',
+		created_at TEXT NOT NULL
+	);
+	CREATE INDEX schedules_due ON schedules(status, next_at);
+	CREATE TABLE jobs (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+		command TEXT NOT NULL,
+		title TEXT NOT NULL DEFAULT '',
+		notify INTEGER NOT NULL DEFAULT 1,
+		notified INTEGER NOT NULL DEFAULT 0,
+		status TEXT NOT NULL DEFAULT 'running',
+		exit_code INTEGER,
+		started_at TEXT NOT NULL,
+		ended_at TEXT
+	);
+	CREATE INDEX jobs_bot ON jobs(bot_id, started_at);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -161,4 +205,11 @@ func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 func parseTime(s string) time.Time {
 	t, _ := time.Parse(time.RFC3339Nano, s)
 	return t
+}
+
+// BackupTo writes a consistent copy of the database to path (which must not
+// exist) while the server keeps running.
+func (s *Store) BackupTo(ctx context.Context, path string) error {
+	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path)
+	return err
 }

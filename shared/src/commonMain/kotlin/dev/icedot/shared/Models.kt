@@ -292,3 +292,33 @@ object BotLook {
         "#13B8A6", "#1E88FF", "#8E5CF7", "#F03FA6", "#7A7A7A", "#5B6CFF",
     )
 }
+
+/** A wake-up the bot set for itself (schedule_task). Texts are formatted by the server. */
+@Serializable
+data class ScheduledTask(
+    val id: String,
+    val prompt: String = "",
+    @SerialName("next_text") val nextText: String = "",
+    @SerialName("repeat_text") val repeatText: String = "",
+    val runs: Int = 0,
+)
+
+/** A long command the bot runs in the background (start_job). */
+@Serializable
+data class BackgroundJob(
+    val id: String,
+    val title: String = "",
+    val command: String = "",
+    /** running · done · failed · timeout · stopped · lost */
+    val status: String = "",
+    @SerialName("status_text") val statusText: String = "",
+    val detail: String = "",
+) {
+    val running: Boolean get() = status == "running"
+}
+
+@Serializable
+data class TasksResponse(
+    val schedules: List<ScheduledTask> = emptyList(),
+    val jobs: List<BackgroundJob> = emptyList(),
+)

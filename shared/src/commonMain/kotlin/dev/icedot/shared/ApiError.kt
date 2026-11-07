@@ -19,6 +19,7 @@ object ErrorCode {
     const val INVITE_REQUIRED = "invite_required"
     const val INVALID_INVITE = "invalid_invite"
     const val REGISTRATION_CLOSED = "registration_closed"
+    const val QUOTA_EXCEEDED = "quota_exceeded"
     /** 客户端本地：网络不可达等。 */
     const val NETWORK = "network"
 }
@@ -70,6 +71,6 @@ fun ApiException.userMessage(): String = when (code) {
     ErrorCode.INVITE_REQUIRED -> "需要邀请码才能注册"
     ErrorCode.INVALID_INVITE -> "邀请码无效、已用完或已过期"
     ErrorCode.REGISTRATION_CLOSED -> "这台服务器暂不开放注册"
-    ErrorCode.INVALID_REQUEST -> message
+    ErrorCode.INVALID_REQUEST, ErrorCode.QUOTA_EXCEEDED -> message
     else -> "出错了：$message"
 }

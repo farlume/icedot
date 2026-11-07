@@ -139,7 +139,7 @@ func (r *Runner) compactTo(ctx context.Context, bot *store.Bot, budget int, forc
 	if prev == "" {
 		prev = "（无）"
 	}
-	resp, err := r.provider.Chat(ctx, llm.Request{Messages: []llm.Message{
+	resp, err := r.chat(ctx, bot, llm.Request{Messages: []llm.Message{
 		{Role: llm.System, Content: summaryPrompt},
 		{Role: llm.User, Content: "# 已有摘要\n" + prev + "\n\n# 新的对话片段\n" + transcript.String()},
 	}}, nil)

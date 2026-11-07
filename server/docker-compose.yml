@@ -30,6 +30,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${ICEDOT_DIR:-${PWD}}/data:${ICEDOT_DIR:-${PWD}}/data
       - ${ICEDOT_DIR:-${PWD}}/skills:${ICEDOT_DIR:-${PWD}}/skills:ro
+      # Backups on another disk (BACKUP_DIR in .env), same path inside and out:
+      # - /mnt/backup/icedot:/mnt/backup/icedot
     # Only local: put a TLS reverse proxy (Lucky, Caddy, nginx) in front.
     ports:
       - "127.0.0.1:${ICEDOT_PORT:-8080}:8080"

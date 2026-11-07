@@ -44,6 +44,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.auth(s.logout))
 	mux.HandleFunc("GET /api/me", s.auth(s.me))
+	mux.HandleFunc("GET /api/usage", s.auth(s.usage))
 
 	mux.HandleFunc("GET /api/bots", s.auth(s.listBots))
 	mux.HandleFunc("POST /api/bots", s.auth(s.createBot))
@@ -57,6 +58,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/bots/{id}/stop", s.auth(s.stop))
 	mux.HandleFunc("POST /api/bots/{id}/read", s.auth(s.markRead))
 	mux.HandleFunc("GET /api/bots/{id}/search", s.auth(s.searchBot))
+	mux.HandleFunc("GET /api/bots/{id}/tasks", s.auth(s.listTasks))
+	mux.HandleFunc("DELETE /api/bots/{id}/tasks/{task}", s.auth(s.cancelTask))
 	mux.HandleFunc("GET /api/search", s.auth(s.search))
 
 	mux.HandleFunc("GET /api/skills", s.auth(s.listSkills))

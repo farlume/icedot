@@ -27,6 +27,7 @@ func TestOpenAIStreamToolCallsAndReasoning(t *testing.T) {
 			`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"x\"}"}}]}}]}`,
 			`data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"get_current_time"}}]}}]}`,
 			`data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
+			`data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"prompt_cache_hit_tokens":100}}`,
 			`data: [DONE]`, ``,
 		}, "\n\n"))
 	}))
@@ -47,6 +48,12 @@ func TestOpenAIStreamToolCallsAndReasoning(t *testing.T) {
 	}
 	if resp.Text != "好" || resp.Reasoning != "想" || strings.Join(deltas, "") != "好" {
 		t.Fatalf("text/reasoning: %+v", resp)
+	}
+	if resp.Usage != (Usage{Prompt: 120, Completion: 30, Cached: 100}) || resp.Usage.Billable() != 50 {
+		t.Fatalf("usage: %+v", resp.Usage)
+	}
+	if so, _ := got["stream_options"].(map[string]any); so["include_usage"] != true {
+		t.Fatal("stream_options.include_usage not requested")
 	}
 	if len(resp.ToolCalls) != 2 || resp.ToolCalls[0].Arguments != `{"content":"x"}` || resp.ToolCalls[1].Arguments != "{}" {
 		t.Fatalf("tool calls: %+v", resp.ToolCalls)

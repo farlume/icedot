@@ -33,7 +33,15 @@ go run ./cmd/icedot-server
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | 空 | GitHub App 的 Client ID / Secret。和 `PUBLIC_URL` 一起配置后，`github` 连接应用改为在浏览器里授权；不配时用户粘贴 fine-grained 令牌 |
 | `GITHUB_APP_SLUG` | 空 | GitHub App 的 URL 名（`github.com/apps/<slug>`）。授权后用户还没安装过这个 App 时，引导去选择仓库 |
 | `FIGMA_CLIENT_ID` / `FIGMA_CLIENT_SECRET` | 空 | Figma OAuth 应用。和 `PUBLIC_URL` 一起配置后，`figma` 连接应用改为在浏览器里授权；不配时用户粘贴个人访问令牌 |
-| `MAX_STEPS` | `50` | 每轮最多调用模型次数（最后一次禁止调用工具，让模型总结进度） |
+| `MAX_STEPS` | `40` | 每轮最多调用模型次数（最后一次禁止调用工具，让模型总结进度） |
+| `JOB_TIMEOUT` | `72h` | 后台任务（`start_job`）最长运行时间，到时被停止 |
+| `SANDBOX_RUNTIME` | 空 | 沙箱命令使用的 Docker 运行时。设为 `runsc` 用 gVisor，在 bot 代码和宿主机内核之间多一层隔离（需先在宿主机安装 gVisor 并注册到 Docker；未安装时沙箱会关闭并打日志）。开放注册前建议启用 |
+| `BACKUP_DIR` | `$ICEDOT_DATA_DIR/backups` | 备份位置。默认和数据在同一块盘上，只防误删和损坏，**建议改到另一块盘或同步盘**（Docker 部署时要把它挂进容器，路径与宿主机一致） |
+| `BACKUP_INTERVAL` | `24h` | 自动备份间隔；`off` 关闭。也可手动执行 `icedot-server backup` |
+| `BACKUP_KEEP` | `7` | 保留几份备份 |
+| `BACKUP_WORKSPACES` | `false` | 是否同时备份 bot 工作区（可能很大；未变化的文件与上一份硬链接，不重复占空间） |
+| `DAILY_TOKEN_LIMIT` | `0` | 每个用户每天可用的模型 token（输入 − 缓存命中 + 输出）；用完后发消息返回 `429 quota_exceeded`，进行中的回复在下一步停止。`0` 不限 |
+| `DAILY_IMAGE_LIMIT` / `DAILY_VIDEO_LIMIT` | `0` | 每个用户每天可生成的图片 / 视频数；`0` 不限 |
 | `TURN_TIMEOUT` | `20m` | 单轮总时长上限（Go duration 格式），超时后停止并标记为「已超时」 |
 | `ICEDOT_ADDR` / `ICEDOT_DATA_DIR` | `:8080` / `./data` | |
 | `REGISTRATION` | `invite` | `invite`：注册需要邀请码；`open`：任何人可注册；`closed`：关闭注册 |
@@ -54,6 +62,25 @@ docker compose logs -f server
 - `stop_grace_period` 为 3 分钟，比 `SHUTDOWN_GRACE` 长，`docker compose down`/重建时正在进行的回复能跑完。
 - 不要同时在宿主机上直接运行另一个 icedot-server 使用同一个 `data/`。
 - 国内构建可加镜像源：`docker compose build --build-arg GOPROXY=https://goproxy.cn,direct --build-arg APK_MIRROR=mirrors.ustc.edu.cn server`。
+
+## 备份
+
+服务端每 `BACKUP_INTERVAL` 在 `BACKUP_DIR` 下建一个带时间的目录，包含数据库（运行中一致复制）、`secret.key`、`files/`、用户安装的技能，以及可选的工作区；没变的文件和上一份硬链接。`secret.key` 丢了，用户保存的连接凭证就都解不开，务必让备份离开这块盘。
+
+```sh
+icedot-server backup        # 立即备份
+icedot-server backup list   # 查看备份
+```
+
+恢复：停掉服务，把某份备份里的 `icedot.db`、`secret.key`、`files/`、`skills/`（和 `workspaces/`）复制回数据目录，删掉旧的 `icedot.db-wal`、`icedot.db-shm`，再启动。
+
+## 用量
+
+每次模型调用的 token（含缓存命中数）、每张图片和每个视频按用户、bot、日期记账。用户可通过 `GET /api/usage` 查看自己的用量和额度；运营者用：
+
+```sh
+icedot-server usage -days 7   # 各用户最近 7 天
+```
 
 ## 邀请码
 

@@ -122,6 +122,9 @@ const readFileMax = 10 << 20
 func (r *Runner) workspaceSection(botID string) string {
 	var b strings.Builder
 	b.WriteString("\n\n" + workspacePrompt)
+	if r.jobs() != nil {
+		b.WriteString("\n" + r.jobsPrompt())
+	}
 	if n, ok := r.opts.Sandbox.(interface{ Network() string }); ok && n.Network() == "public" {
 		b.WriteString("\n- 网络：可以访问公网的 http/https（git clone、curl、pip/uv、npm/pnpm/yarn 都行。pip 包装在工作区 .pydeps，npm -g 装在 .npm-global，缓存在 .cache，都会一直保留，装好的命令行工具直接可用）；内网和本机地址不可访问。")
 	} else {

@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -44,6 +45,9 @@ type Config struct {
 	Timeout        time.Duration // default and max per command
 	Memory         string        // e.g. "1g"
 	CPUs           string        // e.g. "1"
+	// Runtime, when set, is the Docker runtime commands run under, e.g.
+	// "runsc" (gVisor) for a kernel boundary between bot code and the host.
+	Runtime string
 }
 
 const (
@@ -96,6 +100,21 @@ func New(ctx context.Context, cfg Config) (*Docker, error) {
 	defer cancel()
 	if out, err := exec.CommandContext(ctx, cfg.Docker, "image", "inspect", "--format", "{{.Id}}", cfg.Image).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("sandbox image %s unavailable: %v: %s", cfg.Image, err, strings.TrimSpace(string(out)))
+	}
+	if cfg.Runtime != "" {
+		out, err := exec.CommandContext(ctx, cfg.Docker, "info", "--format", "{{json .Runtimes}}").Output()
+		var rts map[string]json.RawMessage
+		if err != nil || json.Unmarshal(out, &rts) != nil {
+			return nil, fmt.Errorf("cannot list Docker runtimes: %v", err)
+		}
+		if _, ok := rts[cfg.Runtime]; !ok {
+			names := make([]string, 0, len(rts))
+			for k := range rts {
+				names = append(names, k)
+			}
+			sort.Strings(names)
+			return nil, fmt.Errorf("Docker runtime %q is not installed (available: %s)", cfg.Runtime, strings.Join(names, ", "))
+		}
 	}
 	if cfg.Network != NetworkPublic {
 		cfg.Network = NetworkNone
@@ -170,32 +189,21 @@ func (d *Docker) RemoveWorkspace(botID string) error {
 	return os.RemoveAll(filepath.Join(d.cfg.Root, botID))
 }
 
-// Result of one command.
-type Result struct {
-	ExitCode int
-	Output   string // combined stdout+stderr, truncated
-	TimedOut bool
-	Duration time.Duration
-}
-
-// Run executes a shell command in the bot's workspace.
-func (d *Docker) Run(ctx context.Context, userID, botID, command string, timeout time.Duration) (*Result, error) {
-	ws, err := d.Workspace(botID)
-	if err != nil {
-		return nil, err
+// containerArgs are the isolation, network and mount flags every sandbox
+// container gets.
+func (d *Docker) containerArgs(userID, ws string) []string {
+	var args []string
+	if d.cfg.Runtime != "" {
+		args = append(args, "--runtime", d.cfg.Runtime)
 	}
-	if timeout <= 0 || timeout > d.cfg.Timeout {
-		timeout = d.cfg.Timeout
-	}
-	name := "icedot-" + randHex(6)
-	args := []string{"run", "--rm", "-i", "--name", name,
+	args = append(args,
 		"--user", "1000:1000",
 		"--read-only", "--tmpfs", "/tmp:rw,size=256m", "--tmpfs", "/home/bot:rw,size=256m,uid=1000,gid=1000",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "256", "--memory", d.cfg.Memory, "--cpus", d.cfg.CPUs,
 		"-e", "HOME=/home/bot",
-		"-v", ws + ":/workspace:rw", "-w", "/workspace",
-	}
+		"-v", ws+":/workspace:rw", "-w", "/workspace",
+	)
 	if d.cfg.Network == NetworkPublic {
 		args = append(args, "--network", netName)
 		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
@@ -215,6 +223,28 @@ func (d *Docker) Run(ctx context.Context, userID, botID, command string, timeout
 			args = append(args, "-v", dir+":/user-skills:ro")
 		}
 	}
+	return args
+}
+
+// Result of one command.
+type Result struct {
+	ExitCode int
+	Output   string // combined stdout+stderr, truncated
+	TimedOut bool
+	Duration time.Duration
+}
+
+// Run executes a shell command in the bot's workspace.
+func (d *Docker) Run(ctx context.Context, userID, botID, command string, timeout time.Duration) (*Result, error) {
+	ws, err := d.Workspace(botID)
+	if err != nil {
+		return nil, err
+	}
+	if timeout <= 0 || timeout > d.cfg.Timeout {
+		timeout = d.cfg.Timeout
+	}
+	name := "icedot-" + randHex(6)
+	args := append([]string{"run", "--rm", "-i", "--name", name}, d.containerArgs(userID, ws)...)
 	args = append(args, d.cfg.Image, "bash", "-lc", command)
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)

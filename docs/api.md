@@ -65,6 +65,7 @@
 | POST | `/api/auth/login` | `{username, password}` | `200 {token, user}` |
 | POST | `/api/auth/logout` | – | `204` |
 | GET | `/api/me` | – | `200 User` |
+| GET | `/api/usage?days=30` | – | `200 {today:{tokens,images,videos}, limits:{tokens,images,videos}, days:[{day,calls,prompt_tokens,completion_tokens,cached_tokens,images,videos}]}`。`tokens` 计入额度的口径是输入 − 缓存命中 + 输出；`limits` 为 0 表示不限。达到每日 token 上限后发消息返回 `429 quota_exceeded` |
 
 username：3–32 位 `[a-zA-Z0-9_.-]`；password ≥ 6 位。注册方式由服务端 `REGISTRATION` 决定，默认 `invite`：必须带有效的 `invite_code`（不区分大小写，`ABCD-EFGH` 和 `abcdefgh` 都行；同一 IP 10 分钟内填错 5 次锁定）。邀请码在服务端命令行生成（`icedot-server invite new`）。用户名被占用时不消耗邀请码。注册时自动创建默认 bot（名为 `Ice`，shape `round`，color `#111111`）。
 
@@ -163,6 +164,8 @@ Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里
 | POST | `/api/bots/{id}/stop` | 取消正在进行的回复，`204`。 |
 | POST | `/api/bots/{id}/read` | 标为已读，`204`。 |
 | GET | `/api/bots/{id}/search?q=` | 在该 bot 的会话中查找，`{messages: [Message]}`（倒序，最多 50 条）。 |
+| GET | `/api/bots/{id}/tasks` | `{schedules: [{id, prompt, next_at, next_text, every_minutes, repeat_text, max_runs, runs, last_run_at?, status, created_at}], jobs: [{id, title, command, status, status_text, detail, exit_code?, started_at, ended_at?, notify}]}`：生效中的定时任务（按下次时间）和最近 20 个后台任务。`*_text`/`detail` 是服务端格式化好的中文。后台任务 `status`：`running`/`done`/`failed`/`timeout`/`stopped`/`lost` |
+| DELETE | `/api/bots/{id}/tasks/{task}` | 取消定时任务（`sch_…`）或停止运行中的后台任务（`job_…`）→ `204`；不存在或已结束 → `404` |
 | GET | `/api/search?q=` | 全局搜索：`{bots: [Bot], messages: [Message]}`。 |
 
 ### SSE（`Content-Type: text/event-stream`）
@@ -202,6 +205,8 @@ Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里
 - `deliver_file`：除 `filename + content` 交付文本外，有沙箱时可用 `path` 交付工作区文件（PDF、DOCX、XLSX、PPTX、ZIP、图片或文本；二进制文件须与扩展名的文件头一致）。
 - `install_skill`：把工作区 `path` 里的技能（多技能目录用 `skill` 指定）校验后暂存，并在工具消息上附带 `approval`（`{id, kind:"install_skill", status:"pending", skill:{name,title,description,compatibility,license,from,files,connects,replaces}}`；`connects` 是技能 `.mcp.json` 里服务器的主机名）。暂存的是当时的副本，之后工作区再改也不影响要安装的内容。
 - `uninstall_skill`：删除用户技能；只在用户明确要求时使用。
+- `schedule_task`（`prompt`，`at` 本地时间 `2006-01-02 15:04` 或 `in_minutes`，可选 `every_minutes` ≥30、`max_runs`）/ `list_tasks` / `cancel_task`（`id`）：定时任务。到点时服务端以 bot 主人的身份发起一轮，用户消息为 `⏰ 定时任务：<prompt>`（bot 正忙时稍后重试；服务停机期间错过的只补跑一次）。每个 bot 最多 20 个生效中的定时任务。
+- `start_job`（`command`、`title`，可选 `notify` 默认 true）/ `job_status`（`id`）：需要沙箱。在独立容器里后台运行长命令（隔离与 `run_command` 相同，最长 `JOB_TIMEOUT`，每个 bot 同时最多 3 个），输出写到工作区 `.jobs/<id>.log`。容器不依赖服务端进程，重启不中断。结束后（`notify` 时）服务端发起一轮，用户消息为 `⚙️ 后台任务结束：「<title>」<状态>（<id>）`。
 - `update_instructions`：bot 提议修改自己的设定（`instructions`，传修改后的完整文本，≤4000 字，附 `reason`）。不会立即生效，工具消息附带 `approval`（`{id, kind:"update_instructions", status:"pending", instructions:{old, new, reason}}`），这一轮不等待。用户确认时若设定已不是 `old`（期间被手动改过）→ `failed`，不覆盖。
 
 ### 用户确认

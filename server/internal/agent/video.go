@@ -68,6 +68,9 @@ func (r *Runner) videoTool() tool {
 			if req.Resolution == "" {
 				req.Resolution = "720p"
 			}
+			if err := r.checkMedia(ctx, env.userID, true); err != nil {
+				return ToolResult{}, err
+			}
 			ctx, cancel := context.WithTimeout(ctx, videoLimit)
 			defer cancel()
 			data, err := r.opts.Video.GenerateVideo(ctx, req, nil)
@@ -77,6 +80,7 @@ func (r *Runner) videoTool() tool {
 				}
 				return ToolResult{}, err
 			}
+			r.addUsage(env.bot, store.Usage{Model: r.opts.Models.Video, Videos: 1})
 			name := mediaName(a.Prompt, ".mp4")
 			f, err := r.files.SaveDeliverable(ctx, env.userID, name, data)
 			if err != nil {

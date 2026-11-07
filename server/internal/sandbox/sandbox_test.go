@@ -200,3 +200,68 @@ with sync_playwright() as p:
 	}
 	run("pip install -q tqdm && tqdm --version && uv pip install -q --target /workspace/.pydeps rich && python -c 'import rich, tqdm'")
 }
+
+// A configured runtime must exist; commands then run under it.
+func TestRuntime(t *testing.T) {
+	d := newTest(t) // skips without Docker
+	ctx := context.Background()
+	if _, err := New(ctx, Config{Image: d.cfg.Image, Root: t.TempDir(), Runtime: "no-such-runtime"}); err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Fatalf("missing runtime: %v", err)
+	}
+	r, err := New(ctx, Config{Image: d.cfg.Image, Root: t.TempDir(), Runtime: "runc", Timeout: 20 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Run(ctx, "", "b1", "echo ok", 0)
+	if err != nil || strings.TrimSpace(res.Output) != "ok" {
+		t.Fatalf("run: %+v %v", res, err)
+	}
+}
+
+func TestJobs(t *testing.T) {
+	d := newTest(t)
+	ctx := context.Background()
+	if err := d.StartJob(ctx, "", "b1", "job_ok", "for i in 1 2 3; do echo line$i; done; sleep 1; echo end", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.StartJob(ctx, "", "b1", "job_slow", "sleep 300", 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.StartJob(ctx, "", "b1", "job_stop", "sleep 300", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := d.JobState(ctx, "b1", "job_stop"); err != nil || !st.Running {
+		t.Fatalf("should be running: %+v %v", st, err)
+	}
+	if err := d.StopJob(ctx, "job_stop"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		ok, _ := d.JobState(ctx, "b1", "job_ok")
+		slow, _ := d.JobState(ctx, "b1", "job_slow")
+		if ok.Exited && slow.Exited {
+			if ok.ExitCode != 0 || slow.ExitCode != 124 {
+				t.Fatalf("exit codes: ok=%d slow=%d", ok.ExitCode, slow.ExitCode)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("jobs did not finish: %+v %+v", ok, slow)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if st, _ := d.JobState(ctx, "b1", "job_stop"); st.Running || st.Exited {
+		t.Fatalf("stopped job: %+v", st)
+	}
+	log, _ := d.JobLog("b1", "job_ok", 1<<10)
+	if !strings.Contains(log, "line2") || !strings.Contains(log, "end") {
+		t.Fatalf("log: %q", log)
+	}
+	if tail, _ := d.JobLog("b1", "job_ok", 8); !strings.HasPrefix(tail, "…") || !strings.Contains(tail, "end") {
+		t.Fatalf("tail: %q", tail)
+	}
+	if err := d.StartJob(ctx, "", "b1", "../x", "true", time.Minute); err == nil {
+		t.Fatal("bad id accepted")
+	}
+}

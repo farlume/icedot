@@ -51,6 +51,11 @@ type Options struct {
 	Search websearch.Searcher
 	// Connectors, when set, runs the MCP servers skills declare in .mcp.json.
 	Connectors *Connectors
+	// Limits caps each user's daily usage; Models names models in usage records.
+	Limits Limits
+	Models Models
+	// JobLimit caps how long a background job may run; 0 = 72 hours.
+	JobLimit time.Duration
 }
 
 type Runner struct {
@@ -76,6 +81,9 @@ func NewRunner(st *store.Store, fs *files.Service, p llm.Provider, img llm.Image
 	if opts.MaxSteps <= 0 {
 		opts.MaxSteps = 8
 	}
+	if opts.JobLimit <= 0 {
+		opts.JobLimit = 72 * time.Hour
+	}
 	if opts.TurnTimeout <= 0 {
 		opts.TurnTimeout = 10 * time.Minute
 	}
@@ -85,8 +93,12 @@ func NewRunner(st *store.Store, fs *files.Service, p llm.Provider, img llm.Image
 	return &Runner{store: st, files: fs, provider: p, images: img, opts: opts, log: log, turns: map[string]*turn{}, waiters: map[string]chan bool{}}
 }
 
-// ForgetBot drops per-bot state kept outside the database (the workspace).
+// ForgetBot drops per-bot state kept outside the database (the workspace
+// and running background jobs).
 func (r *Runner) ForgetBot(botID string) {
+	if jr := r.jobs(); jr != nil {
+		jr.StopBotJobs(context.Background(), botID)
+	}
 	if rm, ok := r.opts.Sandbox.(interface{ RemoveWorkspace(string) error }); ok {
 		if err := rm.RemoveWorkspace(botID); err != nil {
 			r.log.Warn("remove workspace", "bot", botID, "err", err)
@@ -251,6 +263,11 @@ func (r *Runner) Send(ctx context.Context, userID string, bot *store.Bot, text s
 	}
 	r.turns[bot.ID] = t
 	r.mu.Unlock()
+	if err := r.checkTokens(ctx, userID); err != nil {
+		r.release(bot.ID)
+		cancel()
+		return nil, nil, err
+	}
 
 	um := &store.Message{BotID: bot.ID, Role: "user", Text: text, Attachments: atts, Status: store.StatusComplete}
 	if err := r.store.InsertMessage(ctx, um); err != nil {
@@ -298,6 +315,8 @@ func publicError(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return "已停止"
+	case errors.Is(err, ErrQuota):
+		return ErrQuota.Error()
 	case llm.ContextTooLong(err):
 		return "对话内容超出了模型能处理的长度，压缩后仍然放不下。请精简这次的请求，或让 bot 分几步做。"
 	case errors.As(err, &he):
@@ -356,6 +375,12 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 	shrunk := false // forced compaction is tried at most once per turn
 
 	for step := 0; step < r.opts.MaxSteps; step++ {
+		if step > 0 {
+			// A long turn stops once the day's tokens are used up.
+			if err := r.checkTokens(ctx, userID); err != nil {
+				return err
+			}
+		}
 		msgs, err := r.buildContext(ctx, bot)
 		if err != nil {
 			return err
@@ -392,7 +417,7 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 		onDelta := func(d string) {
 			t.emit(Event{"text_delta", map[string]any{"message_id": am.ID, "delta": d}})
 		}
-		resp, callErr := r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: specs, NoToolCalls: final}, onDelta)
+		resp, callErr := r.chat(ctx, bot, llm.Request{Messages: msgs, Tools: specs, NoToolCalls: final}, onDelta)
 		if callErr != nil && llm.ContextTooLong(callErr) && !shrunk && resp.Text == "" {
 			// The estimate let through more than the model takes: fold more of
 			// the history into the summary and try once more.
@@ -407,7 +432,7 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 				if final {
 					msgs = append(msgs, finalNote)
 				}
-				resp, callErr = r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: specs, NoToolCalls: final}, onDelta)
+				resp, callErr = r.chat(ctx, bot, llm.Request{Messages: msgs, Tools: specs, NoToolCalls: final}, onDelta)
 			}
 		}
 		am.Text, am.Reasoning = resp.Text, resp.Reasoning
@@ -541,6 +566,7 @@ const basePrompt = `你是 icedot 里的一个 bot。你和用户之间只有一
 - 用用户使用的语言回复，简洁自然。
 - 遇到值得长期记住的信息（用户偏好、身份事实、约定、未完成事项）时调用 remember；信息过时时调用 forget。
 - 用户要你以后一直怎样（改称呼、语气、角色、长期规则）时，用 update_instructions 提议修改你的设定，用户确认后生效；一次性的要求直接照做。
+` + schedulePrompt + `
 - 需要实时信息时用工具，不要编造。问到新闻、近况、价格、版本、你不确定的事实时，先 web_search（有这个工具时），再用 fetch_url 读最相关的原文核实；回答里附上来源链接。今天的日期用 get_current_time 确认。
 - 任务产出成品（文档、报告、代码、表格等）时，用 deliver_file 把成品作为文件交付；全部完成后，用一两句话说明交付了什么。`
 

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
@@ -105,6 +106,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
+    var showTasks by remember { mutableStateOf(false) }
     var highlight by remember { mutableStateOf<String?>(null) }
     // While jumping to a message, the follow-the-latest behaviour must not pull
     // the list back to the bottom.
@@ -230,6 +232,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
                 DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = Palette.Surface, shape = RoundedCornerShape(20.dp)) {
                     DropdownMenuItem({ Text("查看资料") }, leadingIcon = { Icon(Icons.Outlined.Person, null) }, onClick = { menu = false; editing = true })
                     DropdownMenuItem({ Text("在聊天中查找") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = { menu = false; searching = true })
+                    DropdownMenuItem({ Text("任务") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = { menu = false; showTasks = true })
                     if (bot?.isDefault == false) {
                         DropdownMenuItem(
                             { Text("删除 Bot", color = Palette.Danger) },
@@ -249,6 +252,9 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
         }
     }
 
+    if (showTasks) {
+        TasksSheet(app, screen.botId) { showTasks = false }
+    }
     val b = bot
     if (editing && b != null) {
         BotEditorSheet(app, editing = b, onDismiss = { editing = false }) { editing = false; bot = it }

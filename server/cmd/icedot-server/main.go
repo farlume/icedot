@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"icedot.local/server/internal/agent"
+	"icedot.local/server/internal/backup"
 	"icedot.local/server/internal/config"
 	"icedot.local/server/internal/figma"
 	"icedot.local/server/internal/files"
@@ -28,8 +29,15 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "invite" {
-		os.Exit(inviteCmd(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "invite":
+			os.Exit(inviteCmd(os.Args[2:]))
+		case "backup":
+			os.Exit(backupCmd(os.Args[2:]))
+		case "usage":
+			os.Exit(usageCmd(os.Args[2:]))
+		}
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
@@ -81,7 +89,9 @@ func run(log *slog.Logger) error {
 
 	userSkills := filepath.Join(cfg.DataDir, "skills")
 	opts := agent.Options{ContextTokens: cfg.ContextTokens, MaxSteps: cfg.MaxSteps, TurnTimeout: cfg.TurnTimeout,
-		Skills: skills.NewLibrary(reg, userSkills)}
+		Skills: skills.NewLibrary(reg, userSkills),
+		Limits: agent.Limits{Tokens: cfg.DailyTokens, Images: cfg.DailyImages, Videos: cfg.DailyVideos},
+		Models: agent.Models{Chat: cfg.LLMModel, Image: cfg.ImageModel, Video: cfg.VideoModel}, JobLimit: cfg.JobTimeout}
 	if cfg.Search == "bing" {
 		opts.Search = websearch.NewBing()
 	}
@@ -94,11 +104,12 @@ func run(log *slog.Logger) error {
 		sb, err := sandbox.New(context.Background(), sandbox.Config{
 			Image: cfg.SandboxImage, Root: filepath.Join(cfg.DataDir, "workspaces"),
 			SkillsDir: cfg.SkillsDir, UserSkillsRoot: userSkills, Network: cfg.SandboxNetwork, AllowHosts: cfg.SandboxAllow, AllowCIDRs: cfg.SandboxCIDRs,
+			Runtime: cfg.SandboxRuntime,
 		})
 		if err != nil {
 			log.Warn("sandbox disabled: run_command and script-based skills are unavailable", "err", err)
 		} else {
-			log.Info("sandbox", "image", cfg.SandboxImage, "network", cfg.SandboxNetwork)
+			log.Info("sandbox", "image", cfg.SandboxImage, "network", cfg.SandboxNetwork, "runtime", cfg.SandboxRuntime)
 			opts.Sandbox = sb
 		}
 	}
@@ -147,6 +158,22 @@ func run(log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Scheduled tasks and finished background jobs wake bots up.
+	go runner.RunBackground(ctx)
+	if cfg.BackupInterval > 0 {
+		bc := backupConfig(cfg)
+		if backup.Inside(bc.Dir, cfg.DataDir) {
+			log.Warn("backups are on the same disk as the data; set BACKUP_DIR to another disk", "dir", bc.Dir)
+		}
+		log.Info("backup", "dir", bc.Dir, "every", cfg.BackupInterval, "keep", bc.Keep, "workspaces", bc.Workspaces)
+		go backup.Loop(ctx, st, bc, cfg.BackupInterval, func(path string, err error) {
+			if err != nil {
+				log.Error("backup failed", "err", err)
+			} else {
+				log.Info("backup done", "path", path)
+			}
+		})
+	}
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("listening", "addr", cfg.Addr)
