@@ -92,10 +92,16 @@ class IcedotApi(
 
     // ---- 认证 ----
 
-    suspend fun register(username: String, password: String, displayName: String?): AuthResponse =
+    suspend fun authOptions(): AuthOptions =
+        call(AuthOptions.serializer()) { http.get(url("/api/auth/options")) }
+
+    suspend fun register(username: String, password: String, displayName: String?, inviteCode: String? = null): AuthResponse =
         call(AuthResponse.serializer()) {
             http.post(url("/api/auth/register")) {
-                jsonBody(RegisterRequest.serializer(), RegisterRequest(username, password, displayName?.takeIf { it.isNotBlank() }))
+                jsonBody(
+                    RegisterRequest.serializer(),
+                    RegisterRequest(username, password, displayName?.takeIf { it.isNotBlank() }, inviteCode?.takeIf { it.isNotBlank() }),
+                )
             }
         }
 

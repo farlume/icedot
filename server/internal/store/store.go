@@ -115,6 +115,17 @@ var migrations = []string{
 		updated_at TEXT NOT NULL,
 		PRIMARY KEY (user_id, skill)
 	);`,
+	// Invite codes for registration; users remember which one they used.
+	`CREATE TABLE invites (
+		code TEXT PRIMARY KEY,
+		note TEXT NOT NULL DEFAULT '',
+		max_uses INTEGER NOT NULL DEFAULT 1,
+		uses INTEGER NOT NULL DEFAULT 0,
+		expires_at TEXT,
+		revoked INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL
+	);
+	ALTER TABLE users ADD COLUMN invite_code TEXT;`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

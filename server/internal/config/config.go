@@ -21,6 +21,7 @@ type Config struct {
 	ImageAPIKey    string        // IMAGE_API_KEY; defaults to LLM_API_KEY
 	ImageModel     string        // IMAGE_MODEL; empty disables generate_image
 	ImageSize      string        // IMAGE_SIZE; empty lets the provider choose
+	Registration   string        // REGISTRATION: "invite" (default; needs an invite code), "open" or "closed"
 	Search         string        // SEARCH: web_search backend, "bing" (default, no key) or "off"
 	VideoModel     string        // VIDEO_MODEL: Ark Seedance model or endpoint id; empty disables generate_video
 	VideoBaseURL   string        // VIDEO_BASE_URL; defaults to IMAGE_BASE_URL
@@ -49,6 +50,7 @@ func FromEnv() Config {
 		VideoModel:     os.Getenv("VIDEO_MODEL"),
 		VideoAudio:     env("VIDEO_AUDIO", "true") != "false",
 		Search:         env("SEARCH", "bing"),
+		Registration:   env("REGISTRATION", "invite"),
 		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
 		MaxSteps:       envInt("MAX_STEPS", 50),
 		TurnTimeout:    envDuration("TURN_TIMEOUT", 20*time.Minute),

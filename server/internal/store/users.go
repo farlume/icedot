@@ -26,6 +26,14 @@ var DefaultBot = BotInput{Name: "Ice", Shape: "round", Color: "#111111"}
 // CreateUser inserts the user and their default bot atomically.
 // Returns ErrConflict when the username is taken.
 func (s *Store) CreateUser(ctx context.Context, username, displayName, passwordHash string) (*User, error) {
+	return s.CreateUserWithInvite(ctx, username, displayName, passwordHash, "")
+}
+
+// CreateUserWithInvite is CreateUser that also spends one use of an invite
+// code (when invite is not empty), in the same transaction: a taken username
+// does not burn the code. Returns ErrInvalidInvite for an unknown, used-up,
+// expired or revoked code.
+func (s *Store) CreateUserWithInvite(ctx context.Context, username, displayName, passwordHash, invite string) (*User, error) {
 	u := &User{ID: ids.New("u"), Username: username, DisplayName: displayName, PasswordHash: passwordHash}
 	ts := now()
 	u.CreatedAt = parseTime(ts)
@@ -34,13 +42,22 @@ func (s *Store) CreateUser(ctx context.Context, username, displayName, passwordH
 		return nil, err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO users(id,username,display_name,password_hash,created_at) VALUES (?,?,?,?,?)`,
-		u.ID, u.Username, u.DisplayName, u.PasswordHash, ts)
+	var code any
+	if invite != "" {
+		code = invite
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO users(id,username,display_name,password_hash,created_at,invite_code) VALUES (?,?,?,?,?,?)`,
+		u.ID, u.Username, u.DisplayName, u.PasswordHash, ts, code)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, ErrConflict
 		}
 		return nil, err
+	}
+	if invite != "" {
+		if err := useInvite(ctx, tx, invite); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := insertBot(ctx, tx, u.ID, DefaultBot, true); err != nil {
 		return nil, err

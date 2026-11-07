@@ -29,6 +29,8 @@ import (
 type env struct {
 	t   *testing.T
 	srv *httptest.Server
+	api *httpapi.Server
+	st  *store.Store
 }
 
 func newEnv(t *testing.T, p llm.Provider) *env {
@@ -47,9 +49,11 @@ func newEnvWith(t *testing.T, p llm.Provider, opts agent.Options) *env {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	fs := &files.Service{Dir: filepath.Join(dir, "files"), Store: st}
 	r := agent.NewRunner(st, fs, p, nil, opts, log)
-	srv := httptest.NewServer(httpapi.New(st, fs, r, log).Handler())
+	api := httpapi.New(st, fs, r, log)
+	api.Registration = httpapi.RegisterOpen
+	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(func() { srv.Close(); r.Wait() })
-	return &env{t: t, srv: srv}
+	return &env{t: t, srv: srv, api: api, st: st}
 }
 
 func (e *env) do(method, path, token string, body any, out any) int {

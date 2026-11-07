@@ -16,6 +16,9 @@ object ErrorCode {
     const val UNSUPPORTED_MEDIA = "unsupported_media"
     const val INTERNAL = "internal"
     const val TOO_MANY_ATTEMPTS = "too_many_attempts"
+    const val INVITE_REQUIRED = "invite_required"
+    const val INVALID_INVITE = "invalid_invite"
+    const val REGISTRATION_CLOSED = "registration_closed"
     /** 客户端本地：网络不可达等。 */
     const val NETWORK = "network"
 }
@@ -64,6 +67,9 @@ fun ApiException.userMessage(): String = when (code) {
     ErrorCode.NOT_FOUND -> "内容不存在"
     ErrorCode.NETWORK -> "无法连接服务器"
     ErrorCode.TOO_MANY_ATTEMPTS -> "尝试次数过多，请稍后再试"
+    ErrorCode.INVITE_REQUIRED -> "需要邀请码才能注册"
+    ErrorCode.INVALID_INVITE -> "邀请码无效、已用完或已过期"
+    ErrorCode.REGISTRATION_CLOSED -> "这台服务器暂不开放注册"
     ErrorCode.INVALID_REQUEST -> message
     else -> "出错了：$message"
 }

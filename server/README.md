@@ -31,6 +31,18 @@ go run ./cmd/icedot-server
 | `MAX_STEPS` | `50` | 每轮最多调用模型次数（最后一次禁止调用工具，让模型总结进度） |
 | `TURN_TIMEOUT` | `20m` | 单轮总时长上限（Go duration 格式），超时后停止并标记为「已超时」 |
 | `ICEDOT_ADDR` / `ICEDOT_DATA_DIR` | `:8080` / `./data` | |
+| `REGISTRATION` | `invite` | `invite`：注册需要邀请码；`open`：任何人可注册；`closed`：关闭注册 |
+
+## 邀请码
+
+```sh
+./bin/icedot-server invite new                 # 生成一个只能用 1 次、不过期的邀请码
+./bin/icedot-server invite new -uses 5 -days 7 -note 朋友们
+./bin/icedot-server invite list
+./bin/icedot-server invite revoke ABCD-EFGH
+```
+
+和服务用同一个 `ICEDOT_DATA_DIR`（或 `.env`）；服务运行中也可以执行。
 
 ## 结构
 

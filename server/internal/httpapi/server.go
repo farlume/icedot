@@ -23,6 +23,9 @@ type Server struct {
 	runner   *agent.Runner
 	log      *slog.Logger
 	throttle *loginThrottle
+	// Registration is "invite" (the zero value: an invite code is required),
+	// "open" or "closed".
+	Registration string
 }
 
 func New(st *store.Store, fs *files.Service, r *agent.Runner, log *slog.Logger) *Server {
@@ -31,6 +34,7 @@ func New(st *store.Store, fs *files.Service, r *agent.Runner, log *slog.Logger) 
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/auth/options", s.authOptions)
 	mux.HandleFunc("POST /api/auth/register", s.register)
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.auth(s.logout))

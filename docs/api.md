@@ -7,7 +7,7 @@
 
 非 2xx 响应体：`{"error": {"code": "<stable_code>", "message": "<人类可读>"}}`
 
-稳定错误码：`invalid_request`、`unauthorized`、`invalid_credentials`、`username_taken`、`not_found`、`default_bot`（默认 bot 不能删除）、`bot_busy`（该 bot 正在回复）、`too_large`、`unsupported_media`、`too_many_attempts`（登录失败过多，429）、`internal`。客户端按 code 分支，不按 message。
+稳定错误码：`invalid_request`、`unauthorized`、`invalid_credentials`、`username_taken`、`not_found`、`default_bot`（默认 bot 不能删除）、`bot_busy`（该 bot 正在回复）、`too_large`、`unsupported_media`、`too_many_attempts`（登录或邀请码失败过多，429）、`invite_required`、`invalid_invite`（邀请码无效、已用完或已过期）、`registration_closed`（403）、`internal`。客户端按 code 分支，不按 message。
 
 ## 模型
 
@@ -60,12 +60,13 @@
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/auth/register` | `{username, password, display_name?}` | `201 {token, user}` |
+| GET | `/api/auth/options` | – | `200 {registration}`：`invite` / `open` / `closed` |
+| POST | `/api/auth/register` | `{username, password, display_name?, invite_code?}` | `201 {token, user}` |
 | POST | `/api/auth/login` | `{username, password}` | `200 {token, user}` |
 | POST | `/api/auth/logout` | – | `204` |
 | GET | `/api/me` | – | `200 User` |
 
-username：3–32 位 `[a-zA-Z0-9_.-]`；password ≥ 6 位。注册时自动创建默认 bot（名为 `Ice`，shape `round`，color `#111111`）。
+username：3–32 位 `[a-zA-Z0-9_.-]`；password ≥ 6 位。注册方式由服务端 `REGISTRATION` 决定，默认 `invite`：必须带有效的 `invite_code`（不区分大小写，`ABCD-EFGH` 和 `abcdefgh` 都行；同一 IP 10 分钟内填错 5 次锁定）。邀请码在服务端命令行生成（`icedot-server invite new`）。用户名被占用时不消耗邀请码。注册时自动创建默认 bot（名为 `Ice`，shape `round`，color `#111111`）。
 
 ## Bot
 

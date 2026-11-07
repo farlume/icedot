@@ -192,7 +192,12 @@ internal data class RegisterRequest(
     val username: String,
     val password: String,
     @SerialName("display_name") val displayName: String? = null,
+    @SerialName("invite_code") val inviteCode: String? = null,
 )
+
+/** How sign-up works on a server: "invite" (needs a code), "open" or "closed". */
+@Serializable
+data class AuthOptions(val registration: String = "invite")
 
 @Serializable
 internal data class LoginRequest(val username: String, val password: String)

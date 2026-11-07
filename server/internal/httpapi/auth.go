@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -21,14 +22,68 @@ type authResponse struct {
 	User  *store.User `json:"user"`
 }
 
+// Registration modes.
+const (
+	RegisterInvite = "invite"
+	RegisterOpen   = "open"
+	RegisterClosed = "closed"
+)
+
+func (s *Server) registration() string {
+	switch s.Registration {
+	case RegisterOpen, RegisterClosed:
+		return s.Registration
+	}
+	return RegisterInvite
+}
+
+// authOptions tells the login screen how sign-up works: {registration}.
+func (s *Server) authOptions(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"registration": s.registration()})
+}
+
+// clientIP is the caller's address; behind a reverse proxy on the same
+// machine (Lucky), the first X-Forwarded-For entry.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if f := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); f != "" {
+			return f
+		}
+	}
+	return host
+}
+
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username    string `json:"username"`
 		Password    string `json:"password"`
 		DisplayName string `json:"display_name"`
+		InviteCode  string `json:"invite_code"`
 	}
 	if !decode(w, r, &req) {
 		return
+	}
+	mode := s.registration()
+	if mode == RegisterClosed {
+		writeError(w, http.StatusForbidden, "registration_closed", "暂不开放注册")
+		return
+	}
+	invite := ""
+	throttleKey := "register:" + clientIP(r)
+	if mode == RegisterInvite {
+		invite = store.NormalizeInvite(req.InviteCode)
+		if invite == "" {
+			writeError(w, http.StatusBadRequest, "invite_required", "需要邀请码才能注册")
+			return
+		}
+		if !s.throttle.allow(throttleKey) {
+			writeError(w, http.StatusTooManyRequests, "too_many_attempts", "尝试次数过多，请稍后再试")
+			return
+		}
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
@@ -52,9 +107,14 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	u, err := s.store.CreateUser(r.Context(), req.Username, req.DisplayName, string(hash))
+	u, err := s.store.CreateUserWithInvite(r.Context(), req.Username, req.DisplayName, string(hash), invite)
 	if errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "username_taken", "用户名已被占用")
+		return
+	}
+	if errors.Is(err, store.ErrInvalidInvite) {
+		s.throttle.fail(throttleKey)
+		writeError(w, http.StatusBadRequest, "invalid_invite", "邀请码无效、已用完或已过期")
 		return
 	}
 	if err != nil {

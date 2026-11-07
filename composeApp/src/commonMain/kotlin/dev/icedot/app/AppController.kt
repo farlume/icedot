@@ -67,9 +67,26 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
         }
     }
 
-    suspend fun authenticate(serverUrl: String, username: String, password: String, displayName: String?, register: Boolean) {
+    /** The server's sign-up mode, or null when it can't be reached (or predates the endpoint). */
+    suspend fun registrationMode(serverUrl: String): String? {
+        val probe = IcedotApi(serverUrl)
+        return try {
+            probe.authOptions().registration
+        } catch (e: ApiException) {
+            null
+        } finally {
+            probe.close()
+        }
+    }
+
+    suspend fun authenticate(serverUrl: String, username: String, password: String, displayName: String?, register: Boolean, inviteCode: String? = null) {
         val fresh = IcedotApi(serverUrl)
-        val auth = if (register) fresh.register(username, password, displayName) else fresh.login(username, password)
+        val auth = try {
+            if (register) fresh.register(username, password, displayName, inviteCode) else fresh.login(username, password)
+        } catch (e: Exception) {
+            fresh.close()
+            throw e
+        }
         fresh.token = auth.token
         store.serverUrl = fresh.baseUrl
         store.token = auth.token

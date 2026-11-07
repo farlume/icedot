@@ -26,6 +26,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "invite" {
+		os.Exit(inviteCmd(os.Args[2:]))
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
 		log.Error("fatal", "err", err)
@@ -109,9 +112,12 @@ func run(log *slog.Logger) error {
 
 	fs := &files.Service{Dir: filepath.Join(cfg.DataDir, "files"), Store: st}
 	runner := agent.NewRunner(st, fs, provider, images, opts, log)
+	api := httpapi.New(st, fs, runner, log)
+	api.Registration = cfg.Registration
+	log.Info("registration", "mode", cfg.Registration)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           httpapi.New(st, fs, runner, log).Handler(),
+		Handler:           api.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
