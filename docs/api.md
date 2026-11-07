@@ -202,12 +202,13 @@ Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里
 - `deliver_file`：除 `filename + content` 交付文本外，有沙箱时可用 `path` 交付工作区文件（PDF、DOCX、XLSX、PPTX、ZIP、图片或文本；二进制文件须与扩展名的文件头一致）。
 - `install_skill`：把工作区 `path` 里的技能（多技能目录用 `skill` 指定）校验后暂存，并在工具消息上附带 `approval`（`{id, kind:"install_skill", status:"pending", skill:{name,title,description,compatibility,license,from,files,connects,replaces}}`；`connects` 是技能 `.mcp.json` 里服务器的主机名）。暂存的是当时的副本，之后工作区再改也不影响要安装的内容。
 - `uninstall_skill`：删除用户技能；只在用户明确要求时使用。
+- `update_instructions`：bot 提议修改自己的设定（`instructions`，传修改后的完整文本，≤4000 字，附 `reason`）。不会立即生效，工具消息附带 `approval`（`{id, kind:"update_instructions", status:"pending", instructions:{old, new, reason}}`），这一轮不等待。用户确认时若设定已不是 `old`（期间被手动改过）→ `failed`，不覆盖。
 
 ### 用户确认
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/approvals/{id}` | 请求 `{approve: true|false}`，响应 `{message}`（更新后的工具消息，`approval.status` 为 `approved`/`rejected`/`failed`）。已处理过 → `409 conflict`。两种 `kind`：`install_skill`（确认安装后，若该 bot 用的是显式技能列表，会自动加入新技能）和 `mcp_call`（连接应用的写操作，见「连接应用」）。 |
+| POST | `/api/approvals/{id}` | 请求 `{approve: true|false}`，响应 `{message}`（更新后的工具消息，`approval.status` 为 `approved`/`rejected`/`failed`）。已处理过 → `409 conflict`。三种 `kind`：`install_skill`（确认安装后，若该 bot 用的是显式技能列表，会自动加入新技能）、`mcp_call`（连接应用的写操作，见「连接应用」）和 `update_instructions`（确认后写入 bot 的 `instructions`）。 |
 - `load_skill` / `read_skill_file`：系统提示里只列出技能的名字和描述，模型判断任务相符时用 `load_skill` 读取完整说明，用 `read_skill_file` 读取技能附带的模板等文件。客户端把 `load_skill` 显示为「使用技能 · 标题」。
 
 ### 交付产物

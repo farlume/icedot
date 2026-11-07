@@ -266,6 +266,7 @@ class ChatController(
                 val cur = messages.firstOrNull { it.id == m.id }
                 if (cur == null || cur.approval?.pending != false) upsert(m)
                 if (m.approval?.kind == "install_skill" && m.approval?.status == "approved") app.loadSkills(force = true)
+                if (m.approval?.kind == "update_instructions" && m.approval?.status == "approved") app.refreshBots(silent = true)
                 if (m.approval?.status == "failed") app.toast = m.approval?.error ?: "操作失败"
             } catch (e: ApiException) {
                 app.report(e)

@@ -134,10 +134,19 @@ data class Approval(
     val skill: SkillInfo? = null,
     /** kind "mcp_call": a connected app's action the bot wants to run. */
     val tool: ToolInfo? = null,
+    /** kind "update_instructions": the bot proposes a new version of its own setting. */
+    val instructions: InstructionsInfo? = null,
     val error: String? = null,
 ) {
     val pending: Boolean get() = status == "pending"
 }
+
+@Serializable
+data class InstructionsInfo(
+    val old: String = "",
+    val new: String = "",
+    val reason: String = "",
+)
 
 @Serializable
 data class ToolInfo(

@@ -68,11 +68,21 @@ const (
 // (today: installing a skill).
 type Approval struct {
 	ID     string     `json:"id"`
-	Kind   string     `json:"kind"` // "install_skill" or "mcp_call"
+	Kind   string     `json:"kind"` // "install_skill", "mcp_call" or "update_instructions"
 	Status string     `json:"status"`
 	Skill  *SkillInfo `json:"skill,omitempty"`
 	Tool   *ToolInfo  `json:"tool,omitempty"`
-	Error  string     `json:"error,omitempty"`
+	// Instructions is the bot's proposed new setting (kind update_instructions).
+	Instructions *InstructionsInfo `json:"instructions,omitempty"`
+	Error        string            `json:"error,omitempty"`
+}
+
+// InstructionsInfo is a change to the bot's instructions it proposes itself;
+// it applies only if the instructions are still Old when the user approves.
+type InstructionsInfo struct {
+	Old    string `json:"old"`
+	New    string `json:"new"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // ToolInfo describes a connector tool call waiting for the user's OK.

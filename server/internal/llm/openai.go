@@ -244,6 +244,22 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("model API returned %d: %s", e.Status, e.Body)
 }
 
+// ContextTooLong reports whether err is the model API refusing a request
+// because the prompt does not fit in the model's context window.
+func ContextTooLong(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) || (he.Status != http.StatusBadRequest && he.Status != http.StatusRequestEntityTooLarge) {
+		return false
+	}
+	b := strings.ToLower(he.Body)
+	for _, s := range []string{"context length", "context_length", "context window", "maximum context", "too many tokens", "prompt is too long", "reduce the length", "input is too long"} {
+		if strings.Contains(b, s) {
+			return true
+		}
+	}
+	return false
+}
+
 // OpenAIImages calls an OpenAI-compatible /images/generations endpoint.
 type OpenAIImages struct {
 	BaseURL, APIKey, Model, Size string

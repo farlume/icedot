@@ -298,6 +298,8 @@ func publicError(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return "已停止"
+	case llm.ContextTooLong(err):
+		return "对话内容超出了模型能处理的长度，压缩后仍然放不下。请精简这次的请求，或让 bot 分几步做。"
 	case errors.As(err, &he):
 		switch {
 		case he.Status == 401 || he.Status == 403:
@@ -351,6 +353,7 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 		r.log.Warn("compaction failed", "bot", bot.ID, "err", err)
 	}
 	baseTools := r.tools(bot)
+	shrunk := false // forced compaction is tried at most once per turn
 
 	for step := 0; step < r.opts.MaxSteps; step++ {
 		msgs, err := r.buildContext(ctx, bot)
@@ -380,14 +383,33 @@ func (r *Runner) run(ctx context.Context, t *turn, userID string, bot *store.Bot
 		// Last step: no more tool calls, but keep the tools listed. Taking
 		// them away mid-task makes DeepSeek write its calls into the text.
 		final := step == r.opts.MaxSteps-1
+		finalNote := llm.Message{Role: llm.System, Content: fmt.Sprintf(
+			"本轮已经用到 %d 步的上限，不能再调用工具。请直接回复用户：已经完成了什么、还没完成什么，以及用户说「继续」后你会接着做什么。", r.opts.MaxSteps)}
 		if final {
-			msgs = append(msgs, llm.Message{Role: llm.System, Content: fmt.Sprintf(
-				"本轮已经用到 %d 步的上限，不能再调用工具。请直接回复用户：已经完成了什么、还没完成什么，以及用户说「继续」后你会接着做什么。", r.opts.MaxSteps)})
+			msgs = append(msgs, finalNote)
 		}
 		started := time.Now()
-		resp, callErr := r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: specs, NoToolCalls: final}, func(d string) {
+		onDelta := func(d string) {
 			t.emit(Event{"text_delta", map[string]any{"message_id": am.ID, "delta": d}})
-		})
+		}
+		resp, callErr := r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: specs, NoToolCalls: final}, onDelta)
+		if callErr != nil && llm.ContextTooLong(callErr) && !shrunk && resp.Text == "" {
+			// The estimate let through more than the model takes: fold more of
+			// the history into the summary and try once more.
+			shrunk = true
+			r.log.Warn("prompt too long for the model, compacting", "bot", bot.ID)
+			if ok, err := r.shrink(ctx, bot); err != nil {
+				r.log.Warn("forced compaction failed", "bot", bot.ID, "err", err)
+			} else if ok {
+				if msgs, err = r.buildContext(ctx, bot); err != nil {
+					return err
+				}
+				if final {
+					msgs = append(msgs, finalNote)
+				}
+				resp, callErr = r.provider.Chat(ctx, llm.Request{Messages: msgs, Tools: specs, NoToolCalls: final}, onDelta)
+			}
+		}
 		am.Text, am.Reasoning = resp.Text, resp.Reasoning
 		am.DurationMs = time.Since(started).Milliseconds()
 		if callErr != nil {
@@ -518,6 +540,7 @@ func (r *Runner) saveFinal(t *turn, m *store.Message) error {
 const basePrompt = `你是 icedot 里的一个 bot。你和用户之间只有一个长期持续的会话：没有"新对话"，之前聊过的内容都属于同一段关系。
 - 用用户使用的语言回复，简洁自然。
 - 遇到值得长期记住的信息（用户偏好、身份事实、约定、未完成事项）时调用 remember；信息过时时调用 forget。
+- 用户要你以后一直怎样（改称呼、语气、角色、长期规则）时，用 update_instructions 提议修改你的设定，用户确认后生效；一次性的要求直接照做。
 - 需要实时信息时用工具，不要编造。问到新闻、近况、价格、版本、你不确定的事实时，先 web_search（有这个工具时），再用 fetch_url 读最相关的原文核实；回答里附上来源链接。今天的日期用 get_current_time 确认。
 - 任务产出成品（文档、报告、代码、表格等）时，用 deliver_file 把成品作为文件交付；全部完成后，用一两句话说明交付了什么。`
 

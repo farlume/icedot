@@ -254,8 +254,11 @@ func (r *Runner) ResolveApproval(ctx context.Context, userID, id string, approve
 	if ap.Status != store.ApprovalPending {
 		return m, ErrApprovalDone
 	}
-	if ap.Kind == "mcp_call" {
+	switch ap.Kind {
+	case "mcp_call":
 		return r.resolveToolCall(ctx, m, approve)
+	case "update_instructions":
+		return r.resolveInstructions(ctx, userID, m, approve)
 	}
 	name := ""
 	if ap.Skill != nil {

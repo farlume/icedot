@@ -120,6 +120,7 @@ func (r *Runner) tools(bot *store.Bot) []tool {
 			},
 		})
 	}
+	ts = append(ts, r.instructionsTool())
 	ts = append(ts, r.skillTools()...)
 	if r.images != nil {
 		ts = append(ts, tool{

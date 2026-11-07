@@ -22,7 +22,7 @@ go run ./cmd/icedot-server
 | `VIDEO_MODEL` / `VIDEO_BASE_URL` / `VIDEO_API_KEY` | – / 同 IMAGE_* | 方舟 Seedance 模型或接入点 ID（ep-…），配置后启用 `generate_video`（异步任务，单次最长 8 分钟，生成的 mp4 自动交付并复制到工作区 `videos/`） |
 | `ICEDOT_SECRET_KEY` | 自动生成 | 加密用户连接凭证的 32 字节密钥（base64）；不设置时自动生成并保存在 `$ICEDOT_DATA_DIR/secret.key`，丢失后已保存的凭证需要重新连接 |
 | `VIDEO_AUDIO` | `true` | 视频模型能否出声音。Seedance 1.x 不能，设为 `false`，工具会说明是无声视频 |
-| `CONTEXT_TOKENS` | `128000` | 未压缩历史超过此估算值时，把较早部分合并进摘要 |
+| `CONTEXT_TOKENS` | `128000` | 未压缩历史超过此估算值时，把较早部分合并进摘要。估算偏小导致模型报「上下文超长」时，本轮会强制再压缩一次后重试 |
 | `SKILLS_DIR` | `./skills` | 技能目录，每个子目录一个 `SKILL.md`（见 docs/api.md「技能」），启动时加载 |
 | `SANDBOX_IMAGE` | `icedot-sandbox:3` | 执行 `run_command` 和技能脚本的 Docker 镜像；`off` 关闭沙箱。镜像不存在或 Docker 不可用时自动关闭并打日志 |
 | `SANDBOX_NETWORK` | `public` | `public`：经代理访问公网 80/443，拒绝内网/本机/云元数据等地址；`none`：断网 |

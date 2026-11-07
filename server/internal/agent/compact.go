@@ -43,34 +43,74 @@ const summaryPrompt = `你在维护一段长期对话的记忆摘要。请把「
 // newest third of the budget verbatim and always cuts right before a user
 // message, so tool calls are never separated from their results.
 func (r *Runner) compact(ctx context.Context, bot *store.Bot) error {
-	fresh, err := r.store.Bot(ctx, bot.UserID, bot.ID)
+	_, err := r.compactTo(ctx, bot, r.opts.ContextTokens, false)
+	return err
+}
+
+// shrink is compaction after the model refused the prompt as too long: the
+// token estimate was off, so the budget is set to half of what the history
+// is now estimated at, and if no cut fits the budget the history is cut
+// before the latest user message (only the current turn stays verbatim).
+// It reports whether anything was folded away.
+func (r *Runner) shrink(ctx context.Context, bot *store.Bot) (bool, error) {
+	hist, err := r.unsummarised(ctx, bot)
 	if err != nil {
-		return err
-	}
-	hist, err := r.store.MessagesAfter(ctx, bot.ID, fresh.SummaryUpto)
-	if err != nil {
-		return err
+		return false, err
 	}
 	total := 0
 	for _, m := range hist {
 		total += estimateTokens(m)
 	}
-	if total <= r.opts.ContextTokens {
-		return nil
+	return r.compactTo(ctx, bot, min(r.opts.ContextTokens, total/2), true)
+}
+
+func (r *Runner) unsummarised(ctx context.Context, bot *store.Bot) ([]*store.Message, error) {
+	fresh, err := r.store.Bot(ctx, bot.UserID, bot.ID)
+	if err != nil {
+		return nil, err
+	}
+	return r.store.MessagesAfter(ctx, bot.ID, fresh.SummaryUpto)
+}
+
+func (r *Runner) compactTo(ctx context.Context, bot *store.Bot, budget int, force bool) (bool, error) {
+	fresh, err := r.store.Bot(ctx, bot.UserID, bot.ID)
+	if err != nil {
+		return false, err
+	}
+	hist, err := r.store.MessagesAfter(ctx, bot.ID, fresh.SummaryUpto)
+	if err != nil {
+		return false, err
+	}
+	total := 0
+	for _, m := range hist {
+		total += estimateTokens(m)
+	}
+	if total <= budget && !force {
+		return false, nil
 	}
 
-	keep := r.opts.ContextTokens / 3
+	keep := budget / 3
 	cut := -1 // messages[:cut] get summarised
+	latest := -1
 	acc := 0
 	for i := len(hist) - 1; i > 0; i-- {
 		acc += estimateTokens(hist[i])
-		if hist[i].Role == "user" && acc >= keep {
+		if hist[i].Role != "user" {
+			continue
+		}
+		if latest < 0 {
+			latest = i
+		}
+		if acc >= keep {
 			cut = i
 			break
 		}
 	}
+	if cut <= 0 && force {
+		cut = latest
+	}
 	if cut <= 0 {
-		return nil
+		return false, nil
 	}
 
 	var transcript strings.Builder
@@ -104,12 +144,12 @@ func (r *Runner) compact(ctx context.Context, bot *store.Bot) error {
 		{Role: llm.User, Content: "# 已有摘要\n" + prev + "\n\n# 新的对话片段\n" + transcript.String()},
 	}}, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	summary := strings.TrimSpace(resp.Text)
 	if summary == "" {
-		return fmt.Errorf("empty summary")
+		return false, fmt.Errorf("empty summary")
 	}
-	r.log.Info("compacted history", "bot", bot.ID, "messages", cut, "tokens_before", total)
-	return r.store.SetSummary(ctx, bot.ID, summary, hist[cut-1].ID)
+	r.log.Info("compacted history", "bot", bot.ID, "messages", cut, "tokens_before", total, "forced", force)
+	return true, r.store.SetSummary(ctx, bot.ID, summary, hist[cut-1].ID)
 }
