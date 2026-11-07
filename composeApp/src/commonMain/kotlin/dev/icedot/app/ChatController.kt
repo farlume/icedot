@@ -46,6 +46,9 @@ class ChatController(
     /** Re-attached to a turn whose stream we lost (network blip / reopened chat). */
     var following by mutableStateOf(false)
         private set
+    /** Lost the connection to a running turn and trying to get it back. */
+    var reconnecting by mutableStateOf(false)
+        private set
     /** A turn is in progress and we are receiving its events. */
     val active: Boolean get() = streaming || following
     /** Tools currently running, by tool call id (only known while streaming). */
@@ -54,6 +57,7 @@ class ChatController(
     private var sendJob: Job? = null
     private var followJob: Job? = null
     private var localSeq = 0
+    private var resumedOnce = false
 
     private val api get() = app.api
 
@@ -175,7 +179,10 @@ class ChatController(
                     runCatching { api.markRead(botId) }
                     app.markReadLocally(botId)
                 }
-                else -> follow() // 断线：服务端仍在继续，接回这一轮
+                else -> {
+                    reconnecting = true
+                    follow() // 断线：服务端仍在继续，接回这一轮
+                }
             }
         }
     }
@@ -226,6 +233,7 @@ class ChatController(
                     api.attach(botId).collect { ev ->
                         if (!gotEvents) following = true
                         gotEvents = true
+                        reconnecting = false
                         if (apply(ev, replay = true)) sawDone = true
                     }
                 } catch (e: CancellationException) {
@@ -234,11 +242,17 @@ class ChatController(
                 } catch (e: ApiException) {
                     if (e.code != ErrorCode.NETWORK) {
                         following = false
+                        reconnecting = false
                         app.report(e)
                         return@launch
                     }
                     following = true // still believe a turn may be running; retry
+                    reconnecting = true
+                    delay(backoff)
+                    backoff = (backoff * 2).coerceAtMost(10_000)
+                    continue
                 }
+                reconnecting = false
                 if (!gotEvents || sawDone) {
                     // Idle (204) or finished: make sure we show the final state.
                     following = false
@@ -250,9 +264,27 @@ class ChatController(
                     }
                     return@launch
                 }
+                reconnecting = true // the stream ended mid-turn
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(10_000)
             }
+        }
+    }
+
+    /**
+     * The app came back to the front: catch up at once instead of waiting for
+     * the next retry, and pick up turns that started meanwhile (scheduled
+     * tasks, finished background jobs).
+     */
+    fun resume() {
+        if (!resumedOnce) { // the first resume comes with start()
+            resumedOnce = true
+            return
+        }
+        if (streaming) return
+        scope.launch {
+            if (!following) reloadLatest()
+            follow()
         }
     }
 

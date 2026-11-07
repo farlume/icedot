@@ -322,3 +322,17 @@ data class TasksResponse(
     val schedules: List<ScheduledTask> = emptyList(),
     val jobs: List<BackgroundJob> = emptyList(),
 )
+
+/** Something to tell the user while the app is in the background (GET /api/notifications). */
+@Serializable
+data class NotificationItem(
+    /** Stable per event: show each key once. */
+    val key: String,
+    @SerialName("bot_id") val botId: String,
+    @SerialName("bot_name") val botName: String = "",
+    val title: String = "",
+    val text: String = "",
+)
+
+@Serializable
+data class NotificationsResponse(val items: List<NotificationItem> = emptyList())

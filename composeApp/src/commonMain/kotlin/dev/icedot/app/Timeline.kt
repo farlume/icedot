@@ -237,7 +237,11 @@ fun StepsTimeline(app: AppController, chat: ChatController, item: ChatItem.Steps
                             Text(step.text, fontSize = 13.sp, color = Palette.Muted, maxLines = 3, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
                         }
                         is Step.Thinking -> TimelineRow(first, last, { Spinner() }) {
-                            Text("思考下一步…", fontSize = 14.sp, color = Palette.Muted)
+                            if (chat.reconnecting) {
+                                Text("网络中断，正在重新连接…", fontSize = 14.sp, color = Palette.Danger)
+                            } else {
+                                Text("思考下一步…", fontSize = 14.sp, color = Palette.Muted)
+                            }
                         }
                         is Step.Tool -> ToolRow(app, chat, step, states.getValue(step.call.id), first, last, tick)
                     }

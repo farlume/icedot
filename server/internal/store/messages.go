@@ -304,3 +304,32 @@ func (s *Store) FailStreaming(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE messages SET status=? WHERE status=?`, StatusError, StatusStreaming)
 	return err
 }
+
+// PendingApproval is a tool message still waiting for the user's decision.
+type PendingApproval struct {
+	BotID    string
+	Approval Approval
+}
+
+// PendingApprovals lists the user's undecided approvals, newest first.
+func (s *Store) PendingApprovals(ctx context.Context, userID string) ([]PendingApproval, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT m.bot_id, m.approval FROM messages m JOIN bots b ON b.id = m.bot_id
+		WHERE b.user_id = ? AND m.approval IS NOT NULL AND json_extract(m.approval, '$.status') = 'pending'
+		ORDER BY m.created_at DESC LIMIT 20`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PendingApproval
+	for rows.Next() {
+		var p PendingApproval
+		var raw string
+		if err := rows.Scan(&p.BotID, &raw); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(raw), &p.Approval) == nil {
+			out = append(out, p)
+		}
+	}
+	return out, rows.Err()
+}

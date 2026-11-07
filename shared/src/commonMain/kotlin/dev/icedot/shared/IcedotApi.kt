@@ -116,6 +116,9 @@ class IcedotApi(
 
     suspend fun me(): User = call(User.serializer()) { http.get(url("/api/me")) { auth() } }
 
+    suspend fun notifications(): List<NotificationItem> =
+        call(NotificationsResponse.serializer()) { http.get(url("/api/notifications")) { auth() } }.items
+
     // ---- Bot ----
 
     suspend fun bots(): List<Bot> = call(BotsResponse.serializer()) { http.get(url("/api/bots")) { auth() } }.bots

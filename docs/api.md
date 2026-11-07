@@ -65,6 +65,7 @@
 | POST | `/api/auth/login` | `{username, password}` | `200 {token, user}` |
 | POST | `/api/auth/logout` | – | `204` |
 | GET | `/api/me` | – | `200 User` |
+| GET | `/api/notifications` | – | `200 {items: [{key, bot_id, bot_name, title, text}]}`：要提醒用户的事：已结束本轮、有未读回复的 bot（`key` = `reply:<最新回复 id>`），以及等待确认的操作（`key` = `approval:<id>`）。`key` 在出现新事件前保持不变，客户端每个 key 只提醒一次；用户读过（`POST /read`）或确认后不再出现。客户端在后台轮询它来发本地通知（不依赖推送服务） |
 | GET | `/api/usage?days=30` | – | `200 {today:{tokens,images,videos}, limits:{tokens,images,videos}, days:[{day,calls,prompt_tokens,completion_tokens,cached_tokens,images,videos}]}`。`tokens` 计入额度的口径是输入 − 缓存命中 + 输出；`limits` 为 0 表示不限。达到每日 token 上限后发消息返回 `429 quota_exceeded` |
 
 username：3–32 位 `[a-zA-Z0-9_.-]`；password ≥ 6 位。注册方式由服务端 `REGISTRATION` 决定，默认 `invite`：必须带有效的 `invite_code`（不区分大小写，`ABCD-EFGH` 和 `abcdefgh` 都行；同一 IP 10 分钟内填错 5 次锁定）。邀请码在服务端命令行生成（`icedot-server invite new`）。用户名被占用时不消耗邀请码。注册时自动创建默认 bot（名为 `Ice`，shape `round`，color `#111111`）。

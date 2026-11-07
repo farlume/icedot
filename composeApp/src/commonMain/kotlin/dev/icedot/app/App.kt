@@ -23,7 +23,7 @@ import dev.icedot.shared.SessionStore
 import kotlinx.coroutines.delay
 
 @Composable
-fun IcedotApp(store: SessionStore) {
+fun IcedotApp(store: SessionStore, openBot: String? = null, onBotOpened: () -> Unit = {}) {
     setSingletonImageLoaderFactory { ctx ->
         ImageLoader.Builder(ctx)
             .components { add(KtorNetworkFetcherFactory()) }
@@ -38,6 +38,13 @@ fun IcedotApp(store: SessionStore) {
                 Phase.Restoring -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Palette.Ink)
                 Phase.LoggedOut -> LoginScreen(app)
                 Phase.LoggedIn -> {
+                    // Tapped notification: go to that bot's conversation.
+                    LaunchedEffect(openBot) {
+                        if (openBot != null) {
+                            if ((app.current as? Screen.Chat)?.botId != openBot) app.open(Screen.Chat(openBot))
+                            onBotOpened()
+                        }
+                    }
                     PlatformBackHandler(enabled = app.stack.size > 1) { app.back() }
                     when (val screen = app.current) {
                         Screen.Home -> HomeScreen(app)

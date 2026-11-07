@@ -31,6 +31,8 @@ type Bot struct {
 	EnabledSkills *[]string `json:"-"`
 	Summary       string    `json:"-"`
 	SummaryUpto   string    `json:"-"`
+	// LastAssistantID is the newest finished assistant message (for notifications).
+	LastAssistantID string `json:"-"`
 }
 
 type BotInput struct {
@@ -84,7 +86,7 @@ func (s *Store) CreateBot(ctx context.Context, userID string, in BotInput) (*Bot
 }
 
 const botCols = `id,user_id,name,shape,color,instructions,skills,is_default,summary,summary_upto,
-	last_assistant_id > last_read_id, last_message_preview,last_message_at,created_at,updated_at`
+	last_assistant_id > last_read_id, last_message_preview,last_message_at,created_at,updated_at,last_assistant_id`
 
 func scanBot(sc interface{ Scan(...any) error }) (*Bot, error) {
 	var b Bot
@@ -92,7 +94,7 @@ func scanBot(sc interface{ Scan(...any) error }) (*Bot, error) {
 	var lastAt sql.NullString
 	var preview, skills sql.NullString
 	if err := sc.Scan(&b.ID, &b.UserID, &b.Name, &b.Shape, &b.Color, &b.Instructions, &skills, &b.IsDefault,
-		&b.Summary, &b.SummaryUpto, &b.Unread, &preview, &lastAt, &created, &updated); err != nil {
+		&b.Summary, &b.SummaryUpto, &b.Unread, &preview, &lastAt, &created, &updated, &b.LastAssistantID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}

@@ -77,6 +77,8 @@ import dev.icedot.shared.Bot
 import dev.icedot.shared.Message
 import dev.icedot.shared.MessageStatus
 import dev.icedot.shared.Role
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
@@ -115,6 +117,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat) {
     val pick = rememberImagePicker { chat.upload(it) }
 
     PlatformBackHandler(enabled = searching) { searching = false }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { chat.resume() }
 
     // reverseLayout：index 0 是最新消息。滚到顶部附近时加载更早的消息。
     // A turn's tool calls fold into one timeline between the question and the answer.
