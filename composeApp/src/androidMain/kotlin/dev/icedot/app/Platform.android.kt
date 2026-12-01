@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
+import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 
 @Composable
@@ -82,4 +83,45 @@ internal fun cacheFile(context: android.content.Context, name: String, bytes: By
     val dir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
     val safe = name.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "file" }
     return java.io.File(dir, safe).apply { writeBytes(bytes) }
+}
+
+@Composable
+actual fun rememberFilePicker(onPicked: (PickedImage) -> Unit, onError: (String) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val picked = rememberUpdatedState(onPicked)
+    val failed = rememberUpdatedState(onError)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        var name = "file"
+        var size = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                c.getString(0)?.let { name = it }
+                if (!c.isNull(1)) size = c.getLong(1)
+            }
+        }
+        if (size > MaxUploadBytes) {
+            failed.value("文件不能超过 50MB")
+            return@rememberLauncherForActivityResult
+        }
+        val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        when {
+            bytes == null -> failed.value("读取文件失败")
+            bytes.size > MaxUploadBytes -> failed.value("文件不能超过 50MB")
+            else -> picked.value(PickedImage(bytes, name, resolver.getType(uri) ?: "application/octet-stream"))
+        }
+    }
+    return { launcher.launch(arrayOf("*/*")) }
+}
+
+@Composable
+actual fun rememberCopyToClipboard(): (String) -> Unit {
+    val context = LocalContext.current
+    return remember(context) {
+        { text ->
+            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("ice", text))
+        }
+    }
 }

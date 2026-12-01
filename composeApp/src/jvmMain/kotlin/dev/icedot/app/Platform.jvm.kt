@@ -58,3 +58,34 @@ actual fun rememberFileActions(): FileActions = remember {
         }
     }
 }
+
+@Composable
+actual fun rememberFilePicker(onPicked: (PickedImage) -> Unit, onError: (String) -> Unit): () -> Unit {
+    val picked = rememberUpdatedState(onPicked)
+    val failed = rememberUpdatedState(onError)
+    return remember {
+        {
+            val dialog = FileDialog(null as Frame?, "选择文件", FileDialog.LOAD).apply { isVisible = true }
+            val name = dialog.file
+            val dir = dialog.directory
+            if (name != null && dir != null) {
+                val f = File(dir, name)
+                if (f.length() > MaxUploadBytes) {
+                    failed.value("文件不能超过 50MB")
+                } else {
+                    picked.value(PickedImage(f.readBytes(), name, extensionMimes[name.substringAfterLast('.').lowercase()] ?: "application/octet-stream"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+actual fun rememberCopyToClipboard(): (String) -> Unit = remember {
+    { text ->
+        runCatching {
+            val sel = java.awt.datatransfer.StringSelection(text)
+            java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(sel, sel)
+        }
+    }
+}

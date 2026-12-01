@@ -1,0 +1,175 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"ice.local/server/internal/agent"
+	"ice.local/server/internal/backup"
+	"ice.local/server/internal/config"
+	"ice.local/server/internal/device"
+	"ice.local/server/internal/files"
+	"ice.local/server/internal/httpapi"
+	"ice.local/server/internal/oauth"
+	"ice.local/server/internal/secret"
+	"ice.local/server/internal/store"
+)
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "invite":
+			os.Exit(inviteCmd(os.Args[2:]))
+		case "backup":
+			os.Exit(backupCmd(os.Args[2:]))
+		}
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := run(log); err != nil {
+		log.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger) error {
+	cfg := config.FromEnv()
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		return err
+	}
+	unlock, err := lockDataDir(cfg.DataDir, cfg.ShutdownGrace+60*time.Second, log)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	st, err := store.Open(filepath.Join(cfg.DataDir, "ice.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	if err := st.FailStreaming(context.Background()); err != nil {
+		return err
+	}
+
+	secretKey := os.Getenv("ICE_SECRET_KEY")
+	if secretKey == "" {
+		secretKey = os.Getenv("ICEDOT_SECRET_KEY")
+	}
+	box, err := secret.Load(secretKey, filepath.Join(cfg.DataDir, "secret.key"))
+	if err != nil {
+		return err
+	}
+
+	fs := &files.Service{Dir: filepath.Join(cfg.DataDir, "files"), Store: st}
+	hub := device.NewHub()
+
+	// Create runner first with placeholder GitHubToken; bind api.GitHubToken below.
+	var api *httpapi.Server
+	opts := agent.Options{
+		Devices:           hub,
+		DeviceTurnTimeout: cfg.DeviceTurnTimeout,
+		SetupTimeout:      cfg.SetupTimeout,
+		Secret:            box,
+		GitHubToken: func(ctx context.Context, userID string) string {
+			if api == nil {
+				return ""
+			}
+			return api.GitHubToken(ctx, userID)
+		},
+		OnBotEvent: func(userID, botID, kind string) {
+			if api != nil {
+				api.NotifyUser(userID, "bot_changed", map[string]any{"bot_id": botID, "kind": kind})
+			}
+		},
+	}
+	runner := agent.NewRunner(st, fs, opts, log)
+	api = httpapi.New(st, fs, runner, box, log)
+	api.Registration = cfg.Registration
+	api.PublicURL = cfg.PublicURL
+	api.BinDir = cfg.BinDir
+	if cfg.GitHubClientID != "" && cfg.GitHubSecret != "" {
+		api.GitHubOAuth = oauth.GitHub(cfg.GitHubClientID, cfg.GitHubSecret, cfg.GitHubAppSlug)
+		log.Info("github oauth enabled", "app_slug", cfg.GitHubAppSlug)
+	}
+	log.Info("ice-server starting", "addr", cfg.Addr, "data_dir", cfg.DataDir, "bin_dir", cfg.BinDir, "registration", cfg.Registration)
+
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           api.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go runner.RunBackground(ctx)
+	if cfg.BackupInterval > 0 {
+		bc := backupConfig(cfg)
+		if backup.Inside(bc.Dir, cfg.DataDir) {
+			log.Warn("backups are on the same disk as data; set BACKUP_DIR to another disk", "dir", bc.Dir)
+		}
+		log.Info("backup", "dir", bc.Dir, "every", cfg.BackupInterval, "keep", bc.Keep)
+		go backup.Loop(ctx, st, bc, cfg.BackupInterval, func(path string, err error) {
+			if err != nil {
+				log.Error("backup failed", "err", err)
+			} else {
+				log.Info("backup done", "path", path)
+			}
+		})
+	}
+
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("listening", "addr", cfg.Addr)
+		errc <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	runner.Shutdown(cfg.ShutdownGrace, 10*time.Second)
+	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(sctx)
+	return nil
+}
+
+func lockDataDir(dir string, wait time.Duration, log *slog.Logger) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(wait)
+	for logged := false; ; {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, fmt.Errorf("lock %s: %w", dir, err)
+		}
+		if time.Now().After(deadline) {
+			f.Close()
+			return nil, fmt.Errorf("另一个 ice-server 正在使用 %s", dir)
+		}
+		if !logged {
+			log.Info("waiting for the previous server to exit", "dir", dir)
+			logged = true
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}

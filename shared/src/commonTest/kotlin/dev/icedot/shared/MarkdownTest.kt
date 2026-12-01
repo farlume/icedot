@@ -88,17 +88,37 @@ class MarkdownTest {
     }
 }
 
-class SkillTest {
+class AgentDraftAndSetupTest {
     @Test
-    fun summaryIsFirstSentence() {
-        assertEquals("生成 PDF。", Skill("pdf", description = "生成 PDF。用户要 PDF 时使用。").summary)
-        assertEquals("没有句号", Skill("x", description = "没有句号").summary)
-        assertEquals("只有一句。", Skill("x", description = "只有一句。").summary)
+    fun draftSerializesDeviceProviderAndEnv() {
+        val json = draftJson(
+            BotDraft(
+                name = "backend",
+                shape = "round",
+                color = "#3B6FE0",
+                deviceId = "d_1",
+                deviceDir = "/Users/dev/api",
+                provider = ProviderId.CODEX,
+                model = "gpt-5.3-codex",
+                githubRepo = "acme/api",
+                githubBranch = "main",
+                initScript = "npm ci",
+                env = mapOf("API_KEY" to "secret"),
+            ),
+        )
+        assertTrue(json.contains("\"device_id\":\"d_1\""))
+        assertTrue(json.contains("\"provider\":\"codex\""))
+        assertTrue(json.contains("\"model\":\"gpt-5.3-codex\""))
+        assertTrue(json.contains("\"github_repo\":\"acme/api\""))
+        assertTrue(json.contains("\"API_KEY\":\"secret\""))
+        assertTrue(draftJson(BotDraft("a", "round", "#111111", clearEnv = true)).contains("\"clear_env\":true"))
     }
 
     @Test
-    fun draftAlwaysCarriesSkills() {
-        assertTrue(draftJson(BotDraft("a", "round", "#111111")).contains("\"skills\":null"))
-        assertTrue(draftJson(BotDraft("a", "round", "#111111", skills = listOf("pdf"))).contains("\"skills\":[\"pdf\"]"))
+    fun decodesSetupEvents() {
+        val log = decodeSetupEvent(SseEvent("setup_log", """{"text":"Cloning...\n"}"""))
+        assertEquals(SetupEvent.Log("Cloning...\n"), log)
+        val done = decodeSetupEvent(SseEvent("setup_done", """{"status":"ready","dir":"/tmp/repo"}"""))
+        assertEquals(SetupEvent.Done("ready", "", "/tmp/repo"), done)
     }
 }

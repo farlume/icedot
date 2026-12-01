@@ -20,7 +20,7 @@ android {
     namespace = "dev.icedot.android"
     compileSdk = 36
     defaultConfig {
-        applicationId = "dev.icedot.app"
+        applicationId = "dev.icedot.remote"
         minSdk = 26
         targetSdk = 36
         versionCode = 3

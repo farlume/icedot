@@ -33,7 +33,7 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Slideshow
-import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,7 +87,7 @@ private fun iconFor(a: Attachment): ImageVector = when {
     a.mime.startsWith("video/") -> Icons.Outlined.Movie
     a.mime.startsWith("audio/") -> Icons.Outlined.MusicNote
     a.extension in setOf("pptx", "ppt", "key") || a.mime.contains("presentation") -> Icons.Outlined.Slideshow
-    a.extension in setOf("docx", "doc") || a.mime.contains("wordprocessing") -> Icons.Outlined.Article
+    a.extension in setOf("docx", "doc") || a.mime.contains("wordprocessing") -> Icons.AutoMirrored.Outlined.Article
     a.mime.contains("zip") || a.extension in setOf("zip", "gz", "tar", "7z") -> Icons.Outlined.FolderZip
     a.mime == "text/csv" || a.extension in setOf("csv", "tsv", "xlsx", "xls") -> Icons.Outlined.TableChart
     a.extension in setOf("md", "markdown", "txt", "log") -> Icons.Outlined.Description
@@ -270,4 +270,11 @@ private fun TextPreviewDialog(app: AppController, attachment: Attachment, onShar
             }
         }
     }
+}
+
+/** "320 KB", "4.2 MB". */
+fun sizeLabel(bytes: Long): String = when {
+    bytes >= 1024L * 1024 -> "${(bytes * 10 / (1024 * 1024)) / 10.0} MB"
+    bytes >= 1024 -> "${bytes / 1024} KB"
+    else -> "$bytes B"
 }

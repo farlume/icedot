@@ -1,0 +1,14 @@
+# Example Caddyfile for automatic HTTPS in front of ice-server.
+# Copy to Caddyfile, replace ice.example.com with your domain, and run:
+#   docker compose --profile caddy up -d --build
+#
+# Make sure PUBLIC_URL=https://ice.example.com is set in server/.env.
+
+ice.example.com {
+	encode zstd gzip
+
+	reverse_proxy server:8081 {
+		# Flush SSE streams immediately (device stream, chat stream, user events)
+		flush_interval -1
+	}
+}

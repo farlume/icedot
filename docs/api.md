@@ -1,6 +1,6 @@
 # icedot API 契约
 
-服务端：`server/`（Go），默认监听 `:8080`。所有接口前缀 `/api`，JSON 使用 snake_case。
+服务端：`server/`（Go），默认监听 `:8081`。所有接口前缀 `/api`，JSON 使用 snake_case。
 除注册/登录外都需要 `Authorization: Bearer <token>`。文件下载额外接受 `?access_token=<token>`（方便图片加载器）。
 
 ## 错误
@@ -161,7 +161,7 @@ Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/bots/{id}/messages?before={message_id}&limit=50` | 返回 `{messages: [Message] (升序), has_more}`。不带 `before` 时返回最新一页，并把该 bot 标为已读。只返回 user/assistant/tool 消息。 |
-| POST | `/api/bots/{id}/messages` | 请求 `{text, attachment_ids: []}`，响应为 SSE 流（见下）。同一 bot 已在回复中 → `409 bot_busy`。服务端正在重启（等进行中的回复跑完）→ `503 restarting`，稍后重发。 |
+| POST | `/api/bots/{id}/messages` | 请求 `{text, attachment_ids: [], queue?: bool}`，响应为 SSE 流（见下）。同一 bot 已在回复中 → `409 bot_busy`；带 `queue: true` 时改为追加到进行中的这一轮：`202`，SSE 只含一个 `queued` 事件 `{queue_id}` 后结束。消息先由服务端暂存，在下一步模型调用前写入会话（不会插在工具调用和结果之间），这一轮随即发出带同一 `queue_id` 的 `user_message`；模型本要结束这一轮时会继续回应追加的消息。这一轮若恰好结束，则按普通发送开始新的一轮（200 流）。这一轮出错或被停止时，暂存的消息仍会写入会话。服务端正在重启（等进行中的回复跑完）→ `503 restarting`，稍后重发。 |
 | POST | `/api/bots/{id}/stop` | 取消正在进行的回复，`204`。 |
 | POST | `/api/bots/{id}/read` | 标为已读，`204`。 |
 | GET | `/api/bots/{id}/search?q=` | 在该 bot 的会话中查找，`{messages: [Message]}`（倒序，最多 50 条）。 |
@@ -175,7 +175,7 @@ Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里
 
 | event | data |
 |---|---|
-| `user_message` | `{message: Message}` 已保存的用户消息 |
+| `user_message` | `{message: Message, queue_id?}` 已保存的用户消息。带 `queue_id` 的是这一轮进行中追加的消息（见上），客户端用它替换本地占位；重放时不要据此清空后续消息。 |
 | `assistant_start` | `{message: Message}` status=streaming，text 为空 |
 | `text_delta` | `{message_id, delta}` |
 | `tool_call` | `{message_id, tool_call: {id, name, arguments}}` |
@@ -187,11 +187,44 @@ Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里
 
 客户端断线不会中断服务端的回复；重新拉取 messages 即可看到结果。服务端每 15 秒发送 `: ping` 注释行保活。
 
+## 设备（转发到用户电脑上的 Claude Code）
+
+设备 bot 的每一轮不走服务端的 agent 循环，而是交给用户电脑上的 `icedot-device`，由它启动 Claude Code。对 App 来说它和普通 bot 用同一套会话接口和 SSE 事件；区别只有：
+
+- Bot 对象多了 `device_id`、`device_dir`（电脑上的工作目录，空 = 主目录）和 `device_online`（电脑当前是否连着）。
+- 工具名是 Claude Code 的：`Bash`、`Read`、`Edit`、`Write`、`Glob`、`Grep`、`WebSearch`、`WebFetch`、`Task`、`mcp__icedot__send_file`（把电脑上的文件发给用户）等；`tool_call.arguments` 是 Claude Code 的原始参数。工具结果超过约 12KB 会截断。
+- 消息一交给电脑就发 `assistant_start`（空的 streaming 消息），每批工具结果回来后也立刻再发一条，不等 Claude Code 的第一个字：Claude Code 启动加模型出字至少要几秒，这段时间 App 靠它显示「回复中」。这条占位消息最后什么都没写进去时，会以 `assistant_end`（complete、空）收尾并从历史里删掉。
+- 模型在调用工具前说的话单独成一条 assistant 消息（先 `assistant_end`），工具调用放进下一条：和 Claude Code 自己的界面一样，文字是回复，不混进工具步骤里。
+- 电脑不在线、被移除或中途断开时，本轮以 `error` 事件结束（`code: internal`，`message` 可直接展示），并留下一条 `status: error` 的 assistant 消息说明原因。
+- 回复进行中追加的消息（`queue: true`）在当前这一轮结束后作为下一轮发给同一个 Claude Code 会话。
+- `skills`、长期记忆、历史压缩、用量额度对设备 bot 不起作用；`instructions` 会附加到 Claude Code 的系统提示里。
+
+用户侧（登录令牌）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/devices` | `{devices: [{id, name, platform, created_at, last_seen_at, online}]}` |
+| POST | `/api/devices` | 登记一台电脑并创建绑定它的第一个 bot。请求 `{name, platform?, bot_name?, dir?}`，响应 `201 {device, token, bot}`；`token`（`dev_…`）只在这里出现一次，由 `icedot-device login` 保存 |
+| DELETE | `/api/devices/{id}` | 移除电脑：令牌失效、连接断开；它的 bot 和历史保留，但发消息会报「电脑已被移除」 |
+
+电脑侧（`Authorization: Bearer dev_…`，只有 `icedot-device` 使用）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/device/stream` | SSE 长连接。事件 `turn`（`{turn_id, bot_id, prompt, dir, session_id, system, files: [{id, name, mime, size}]}`）和 `stop`（`{turn_id}`）；每 15 秒一条 `: ping`。同一台电脑的新连接会顶掉旧连接 |
+| POST | `/api/device/turns/{turn_id}/events` | `{events: [...]}`，按顺序上报这一轮发生的事。`410 turn_over` 表示服务端已结束这一轮，电脑应停止 |
+| POST | `/api/device/turns/{turn_id}/files?name=` | 请求体是文件内容：把文件作为这一轮的交付物发给用户，`201` 返回附件对象 |
+| GET | `/api/device/files/{id}` | 下载用户随消息发来的文件 |
+| GET / POST | `/api/device/bots` | 列出 / 新增绑定这台电脑的 bot（`{name, dir}`） |
+
+上报的事件（`type`）：`session`（`session_id`：Claude Code 会话）、`text`（`text`：回复的增量）、`tool_call`（`id`、`name`、`input`）、`message_end`（一条 assistant 消息结束）、`tool_result`（`id`、`text`、`is_error`）、`alive`（运行中每 20 秒一次；服务端 90 秒收不到任何事件就判定连接已断）、`result`（本轮结束，`is_error` 时 `text` 是原因）。
+
 ## 文件
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/uploads` | multipart，字段 `file`，仅图片（png/jpeg/webp/gif），≤ 10MB → `201 Attachment` |
+| POST | `/api/uploads` | multipart，字段 `file` → `201 Attachment`。图片（png/jpeg/webp/gif，按内容识别）≤ 10MB，发给模型看；其他任意文件 ≤ 50MB，发消息时复制到 bot 工作区 `uploads/<文件名>`（同名覆盖），附件带 `workspace_path`，模型在消息里看到路径，用 `read_file`/`run_command` 处理。没有沙箱时，≤64KB 的文本文件直接附在消息里。超限 → `413 too_large` |
+| GET | `/p/{token}/{path}` | 网页预览（无需登录，知道链接即可访问）。bot 用 `publish_preview` 发布的工作区目录，每次请求从工作区读取，改了文件刷新即可。`path` 为空时打开入口文件，目录返回其 `index.html`；不会跳出发布的目录（含符号链接）。响应带 `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads`（页面脚本是不透明源，碰不到 API 和本域存储）、`X-Content-Type-Options: nosniff`、`Cache-Control: no-cache`。需要配置 `PUBLIC_URL`。 |
 | GET | `/api/files/{id}` | 返回文件内容；只有所有者能访问。图片 `Content-Disposition: inline`，其余 `attachment; filename*=UTF-8''…`（HTML/SVG 也按附件下载） |
 
 ## 内置工具（服务端 agent 循环）
@@ -202,12 +235,15 @@ Figma 官方的远程 MCP 服务器（`mcp.figma.com`）只接受它白名单里
 - `deliver_file`：把成品（文档、代码、表格等文本文件）作为文件交付。
 - `generate_image`：配置了 `IMAGE_MODEL` 时启用。
 - `run_command` / `write_file` / `read_file`：配置了沙箱时启用。每个 bot 有一个持久工作区（容器内 `/workspace`），命令在一次性 Docker 容器里执行：网络见下、非 root、只读根文件系统、限制 CPU/内存/进程数，单条命令最长 120 秒。删除 bot 时工作区一并删除。
-  网络（`SANDBOX_NETWORK`）：默认 `public`——容器在一个没有出口的内部网络上，唯一出口是代理容器 `icedot-egress`，只放行 80/443 端口的公网地址，拒绝内网、本机、链路本地（云元数据）、Docker 宿主机等非公网地址，因此 `git clone`、`curl`、`pip install`（装到工作区 `.pydeps`）可用但碰不到服务器所在网络；`none` 完全断网。
-- `deliver_file`：除 `filename + content` 交付文本外，有沙箱时可用 `path` 交付工作区文件（PDF、DOCX、XLSX、PPTX、ZIP、图片或文本；二进制文件须与扩展名的文件头一致）。
+  网络（`SANDBOX_NETWORK`）：默认 `public`——容器在一个没有出口的内部网络上，唯一出口是代理容器 `icedot-remote-egress`，只放行 80/443 端口的公网地址，拒绝内网、本机、链路本地（云元数据）、Docker 宿主机等非公网地址，因此 `git clone`、`curl`、`pip install`（装到工作区 `.pydeps`）可用但碰不到服务器所在网络；`none` 完全断网。
+- `deliver_file`：除 `filename + content` 交付文本外，有沙箱时可用 `path` 交付工作区文件（PDF、DOCX、XLSX、PPTX、ZIP、图片或文本；二进制文件须与扩展名的文件头一致）。有沙箱时每个交付的文件都会在沙箱里打开检查，工具结果附「交付检查」报告给模型：PDF 页数、页面尺寸、空白页、未嵌入字体、中文缺字体；PPTX 每页标题、文字量、图片/图表/表格、空页、超出页面的元素；DOCX 段落、标题、表格、图片；XLSX 工作表、公式、错误值；CSV 行列、列数不一致、编码；音视频时长、编码、分辨率、帧率、有无音轨；图片尺寸；ZIP 完整性；JSON 格式。有问题的行以 ⚠ 开头，模型被要求对照用户要求核对，修好后同名重新交付（替换同一轮里的旧文件）。
+- `view_image`（`paths` 最多 4 张，单张 ≤4MB，png/jpg/webp/gif）：需要沙箱。让模型亲眼看工作区里的图片（PDF/PPT 渲染页、网页截图、视频抽帧）。图片放在这一步工具结果之后的一条 user 消息里发给模型，只在当前这一轮、最近 3 次调用的范围内保留，之后的轮次只剩文字记录。
 - `install_skill`：把工作区 `path` 里的技能（多技能目录用 `skill` 指定）校验后暂存，并在工具消息上附带 `approval`（`{id, kind:"install_skill", status:"pending", skill:{name,title,description,compatibility,license,from,files,connects,replaces}}`；`connects` 是技能 `.mcp.json` 里服务器的主机名）。暂存的是当时的副本，之后工作区再改也不影响要安装的内容。
 - `uninstall_skill`：删除用户技能；只在用户明确要求时使用。
 - `schedule_task`（`prompt`，`at` 本地时间 `2006-01-02 15:04` 或 `in_minutes`，可选 `every_minutes` ≥30、`max_runs`）/ `list_tasks` / `cancel_task`（`id`）：定时任务。到点时服务端以 bot 主人的身份发起一轮，用户消息为 `⏰ 定时任务：<prompt>`（bot 正忙时稍后重试；服务停机期间错过的只补跑一次）。每个 bot 最多 20 个生效中的定时任务。
 - `start_job`（`command`、`title`，可选 `notify` 默认 true）/ `job_status`（`id`）：需要沙箱。在独立容器里后台运行长命令（隔离与 `run_command` 相同，最长 `JOB_TIMEOUT`，每个 bot 同时最多 3 个），输出写到工作区 `.jobs/<id>.log`。容器不依赖服务端进程，重启不中断。结束后（`notify` 时）服务端发起一轮，用户消息为 `⚙️ 后台任务结束：「<title>」<状态>（<id>）`。
+- `search_history`（`query` 空格分隔多个词须同时出现，或 `around` 消息 id 看上下文）：在这个 bot 的完整会话里查原文（包括已经被压缩进摘要的部分），最多 12 条。
+- `publish_preview`（`path` 目录或 .html 文件）/ `unpublish_preview`：需要沙箱和 `PUBLIC_URL`。把工作区里的静态网页发布成 `PUBLIC_URL/p/<token>/<入口>` 链接；同一目录重复发布链接不变。只能运行纯前端页面。
 - `update_instructions`：bot 提议修改自己的设定（`instructions`，传修改后的完整文本，≤4000 字，附 `reason`）。不会立即生效，工具消息附带 `approval`（`{id, kind:"update_instructions", status:"pending", instructions:{old, new, reason}}`），这一轮不等待。用户确认时若设定已不是 `old`（期间被手动改过）→ `failed`，不覆盖。
 
 ### 用户确认

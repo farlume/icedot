@@ -2,7 +2,7 @@ package dev.icedot.shared
 
 import android.content.Context
 
-actual fun defaultServerUrl(): String = "http://mac.tue.dev:8080"
+actual fun defaultServerUrl(): String = "http://mac.tue.dev:8081"
 
 class AndroidKeyValueStore(context: Context) : KeyValueStore {
     private val prefs = context.applicationContext.getSharedPreferences("icedot", Context.MODE_PRIVATE)

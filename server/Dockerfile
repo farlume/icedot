@@ -1,8 +1,9 @@
-# icedot server image. Usually run through docker-compose.yml next to this
-# file, which also mounts the Docker socket and the data/skills directories.
+# Ice Server image.
+# Builds `ice-server` plus all 4 cross-compiled `ice` CLI/daemon binaries
+# served at `/downloads/ice-{os}-{arch}` for the one-line `/install.sh` script.
 #
-# Build: docker build -t icedot-server server
-# Mirrors (optional), e.g.
+# Build: docker build -t ice-server server
+# Mirrors (optional):
 #   --build-arg GOPROXY=https://goproxy.cn,direct --build-arg APK_MIRROR=mirrors.ustc.edu.cn
 
 FROM golang:1.26-bookworm AS build
@@ -13,29 +14,28 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-# SQLite is pure Go (modernc.org/sqlite), so the binary is fully static;
+
+# SQLite is pure Go (modernc.org/sqlite), so all binaries are fully static;
 # timetzdata embeds the time zone database.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="-s -w" -tags timetzdata -o /out/icedot-server ./cmd/icedot-server
-
-# The sandbox runs every command with `docker run` against the host's Docker
-# (socket mounted at run time), so the image only needs the static CLI.
-FROM docker:27-cli AS dockercli
+    go build -trimpath -ldflags="-s -w" -tags timetzdata -o /out/ice-server ./cmd/ice-server && \
+    mkdir -p /out/dist && \
+    GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/dist/ice-darwin-amd64 ./cmd/ice && \
+    GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/dist/ice-darwin-arm64 ./cmd/ice && \
+    GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/dist/ice-linux-amd64  ./cmd/ice && \
+    GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/dist/ice-linux-arm64  ./cmd/ice && \
+    GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/dist/ice-windows-amd64.exe ./cmd/ice && \
+    GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/dist/ice-windows-arm64.exe ./cmd/ice
 
 FROM alpine:3
 ARG APK_MIRROR=""
 RUN if [ -n "$APK_MIRROR" ]; then sed -i "s|dl-cdn.alpinelinux.org|$APK_MIRROR|g" /etc/apk/repositories; fi \
     && apk add --no-cache ca-certificates tzdata
-COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=build /out/icedot-server /usr/local/bin/icedot-server
-# Built-in skills, used as-is when the sandbox is off. With the sandbox on,
-# SKILLS_DIR must be a host path (see docker-compose.yml): `docker run -v`
-# is resolved by the host's Docker, not inside this container.
-COPY skills /opt/icedot/skills
-ENV ICEDOT_ADDR=:8080 ICEDOT_DATA_DIR=/data SKILLS_DIR=/opt/icedot/skills TZ=Asia/Shanghai
+COPY --from=build /out/ice-server /usr/local/bin/ice-server
+COPY --from=build /out/dist /opt/ice/dist
+ENV ICE_ADDR=:8081 ICE_DATA_DIR=/data ICE_BIN_DIR=/opt/ice/dist TZ=Asia/Shanghai
 WORKDIR /data
-EXPOSE 8080
-# SIGTERM lets running replies finish (SHUTDOWN_GRACE); give the container a
-# longer stop timeout than that.
+EXPOSE 8081
+# SIGTERM lets running turns finish (SHUTDOWN_GRACE).
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/usr/local/bin/icedot-server"]
+ENTRYPOINT ["/usr/local/bin/ice-server"]

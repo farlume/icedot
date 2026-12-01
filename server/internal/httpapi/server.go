@@ -1,5 +1,4 @@
-// Package httpapi maps HTTP requests onto the store and agent runner.
-// Contract: docs/api.md.
+// Package httpapi maps HTTP requests onto the store, GitHub integration, and device agent runner.
 package httpapi
 
 import (
@@ -12,69 +11,134 @@ import (
 	"strings"
 	"time"
 
-	"icedot.local/server/internal/agent"
-	"icedot.local/server/internal/files"
-	"icedot.local/server/internal/oauth"
-	"icedot.local/server/internal/store"
+	"ice.local/server/internal/agent"
+	"ice.local/server/internal/files"
+	"ice.local/server/internal/oauth"
+	"ice.local/server/internal/secret"
+	"ice.local/server/internal/store"
 )
 
 type Server struct {
-	store    *store.Store
-	files    *files.Service
-	runner   *agent.Runner
-	log      *slog.Logger
-	throttle *loginThrottle
-	// Registration is "invite" (the zero value: an invite code is required),
-	// "open" or "closed".
+	store     *store.Store
+	files     *files.Service
+	runner    *agent.Runner
+	secret    *secret.Box
+	log       *slog.Logger
+	throttle  *loginThrottle
+	events    *userEventHub
+	startedAt time.Time
+	// Registration is "open", "invite", or "closed".
 	Registration string
-	// PublicURL is how browsers reach the server; OAuth providers redirect
-	// to PublicURL + /api/oauth/callback.
+	// PublicURL is how phones and devices reach the server (optional; inferred from Host if empty).
 	PublicURL string
-	flows     *oauth.Flows
+	// BinDir holds prebuilt `ice-{os}-{arch}` binaries served at /downloads/{name}.
+	BinDir string
+	// GitHubOAuth enables browser OAuth flow for GitHub when configured.
+	GitHubOAuth *oauth.Provider
+	flows       *oauth.Flows
+	httpClient  *http.Client
 }
 
-func New(st *store.Store, fs *files.Service, r *agent.Runner, log *slog.Logger) *Server {
-	return &Server{store: st, files: fs, runner: r, log: log, throttle: newLoginThrottle(), flows: oauth.NewFlows()}
+func New(st *store.Store, fs *files.Service, r *agent.Runner, box *secret.Box, log *slog.Logger) *Server {
+	return &Server{
+		store:      st,
+		files:      fs,
+		runner:     r,
+		secret:     box,
+		log:        log,
+		throttle:   newLoginThrottle(),
+		events:     newUserEventHub(),
+		startedAt:  time.Now(),
+		flows:      oauth.NewFlows(),
+		httpClient: &http.Client{Timeout: 20 * time.Second},
+	}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+
+	// Auth & profile
 	mux.HandleFunc("GET /api/auth/options", s.authOptions)
 	mux.HandleFunc("POST /api/auth/register", s.register)
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.auth(s.logout))
 	mux.HandleFunc("GET /api/me", s.auth(s.me))
-	mux.HandleFunc("GET /api/usage", s.auth(s.usage))
+	mux.HandleFunc("GET /api/version", s.versionInfo)
+	mux.HandleFunc("GET /api/events", s.auth(s.userEvents))
 	mux.HandleFunc("GET /api/notifications", s.auth(s.notifications))
 
+	// Agents (canonical /api/bots kept for client parity + /api/agents aliases)
 	mux.HandleFunc("GET /api/bots", s.auth(s.listBots))
 	mux.HandleFunc("POST /api/bots", s.auth(s.createBot))
 	mux.HandleFunc("GET /api/bots/{id}", s.auth(s.getBot))
 	mux.HandleFunc("PATCH /api/bots/{id}", s.auth(s.updateBot))
 	mux.HandleFunc("DELETE /api/bots/{id}", s.auth(s.deleteBot))
+	mux.HandleFunc("GET /api/bots/{id}/env", s.auth(s.getBotEnv))
+	mux.HandleFunc("GET /api/bots/{id}/git-status", s.auth(s.botGitStatus))
+	mux.HandleFunc("POST /api/bots/{id}/setup", s.auth(s.runBotSetup))
+	mux.HandleFunc("GET /api/bots/{id}/setup/stream", s.auth(s.streamBotSetup))
 
+	// Per-agent multi-session (threads)
+	mux.HandleFunc("GET /api/bots/{id}/sessions", s.auth(s.listSessions))
+	mux.HandleFunc("POST /api/bots/{id}/sessions", s.auth(s.createSession))
+	mux.HandleFunc("PATCH /api/bots/{id}/sessions/{sid}", s.auth(s.updateSession))
+	mux.HandleFunc("DELETE /api/bots/{id}/sessions/{sid}", s.auth(s.deleteSession))
+
+	// Chat & search
 	mux.HandleFunc("GET /api/bots/{id}/messages", s.auth(s.listMessages))
 	mux.HandleFunc("POST /api/bots/{id}/messages", s.auth(s.sendMessage))
 	mux.HandleFunc("GET /api/bots/{id}/stream", s.auth(s.attachStream))
 	mux.HandleFunc("POST /api/bots/{id}/stop", s.auth(s.stop))
+	mux.HandleFunc("POST /api/bots/{id}/new_session", s.auth(s.newSession))
 	mux.HandleFunc("POST /api/bots/{id}/read", s.auth(s.markRead))
 	mux.HandleFunc("GET /api/bots/{id}/search", s.auth(s.searchBot))
-	mux.HandleFunc("GET /api/bots/{id}/tasks", s.auth(s.listTasks))
-	mux.HandleFunc("DELETE /api/bots/{id}/tasks/{task}", s.auth(s.cancelTask))
 	mux.HandleFunc("GET /api/search", s.auth(s.search))
 
-	mux.HandleFunc("GET /api/skills", s.auth(s.listSkills))
-	mux.HandleFunc("DELETE /api/skills/{name}", s.auth(s.deleteSkill))
-	mux.HandleFunc("PUT /api/skills/{name}/connection", s.auth(s.connectSkill))
-	mux.HandleFunc("DELETE /api/skills/{name}/connection", s.auth(s.disconnectSkill))
-	mux.HandleFunc("POST /api/skills/{name}/oauth", s.auth(s.startOAuth))
-	mux.HandleFunc("GET /api/oauth/callback", s.oauthCallback)
-	mux.HandleFunc("POST /api/approvals/{id}", s.auth(s.resolveApproval))
+	// Scheduled tasks (per-agent and global)
+	mux.HandleFunc("GET /api/schedules", s.auth(s.listAllSchedules))
+	mux.HandleFunc("DELETE /api/schedules/{id}", s.auth(s.cancelScheduleByID))
+	mux.HandleFunc("GET /api/bots/{id}/tasks", s.auth(s.listTasks))
+	mux.HandleFunc("POST /api/bots/{id}/tasks", s.auth(s.createTask))
+	mux.HandleFunc("DELETE /api/bots/{id}/tasks/{task}", s.auth(s.cancelTask))
 
+	// GitHub integration
+	mux.HandleFunc("GET /api/github/status", s.auth(s.githubStatus))
+	mux.HandleFunc("POST /api/github/oauth", s.auth(s.githubStartOAuth))
+	mux.HandleFunc("PUT /api/github/token", s.auth(s.githubSaveToken))
+	mux.HandleFunc("DELETE /api/github", s.auth(s.githubDisconnect))
+	mux.HandleFunc("GET /api/github/repos", s.auth(s.githubRepos))
+	mux.HandleFunc("GET /api/oauth/callback", s.oauthCallback)
+
+	// Files
 	mux.HandleFunc("POST /api/uploads", s.auth(s.upload))
 	mux.HandleFunc("GET /api/files/{id}", s.auth(s.file))
 
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	// Device management (user auth, works for both App sessions and `ice` CLI device tokens)
+	mux.HandleFunc("GET /api/devices", s.auth(s.listDevices))
+	mux.HandleFunc("POST /api/pairings", s.auth(s.createPairing))
+	mux.HandleFunc("GET /api/pairings/{id}", s.auth(s.getPairing))
+	mux.HandleFunc("PATCH /api/devices/{id}", s.auth(s.updateDevice))
+	mux.HandleFunc("DELETE /api/devices/{id}", s.auth(s.deleteDevice))
+	mux.HandleFunc("POST /api/devices/{id}/probe", s.auth(s.probeDevice))
+	mux.HandleFunc("GET /api/devices/{id}/dirs", s.auth(s.listDeviceDirs))
+	mux.HandleFunc("GET /api/devices/{id}/logs", s.auth(s.deviceLogs))
+
+	// Public pairing enrollment & self-hosted `ice` binary distribution
+	mux.HandleFunc("POST /api/devices/enroll", s.enrollDevice)
+	mux.HandleFunc("GET /install.sh", s.installScript)
+	mux.HandleFunc("GET /install.ps1", s.installScriptPS1)
+	mux.HandleFunc("GET /downloads/{name}", s.downloadBinary)
+
+	// Device daemon protocol (dev_ token auth)
+	mux.HandleFunc("GET /api/device/stream", s.deviceAuth(s.deviceStream))
+	mux.HandleFunc("POST /api/device/capabilities", s.deviceAuth(s.deviceCapabilities))
+	mux.HandleFunc("POST /api/device/turns/{turn}/events", s.deviceAuth(s.deviceEvents))
+	mux.HandleFunc("POST /api/device/turns/{turn}/files", s.deviceAuth(s.deviceSendFile))
+	mux.HandleFunc("POST /api/device/setups/{setup}/events", s.deviceAuth(s.deviceSetupEvents))
+	mux.HandleFunc("POST /api/device/rpc/{req}", s.deviceAuth(s.deviceRPCReply))
+	mux.HandleFunc("GET /api/device/files/{id}", s.deviceAuth(s.deviceFile))
+
+	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
 	})
@@ -84,23 +148,59 @@ func (s *Server) Handler() http.Handler {
 type ctxKey struct{}
 
 type authInfo struct {
-	user  *store.User
-	token string
+	user   *store.User
+	token  string
+	device *store.Device // non-nil when authenticated via `dev_` token (e.g. `ice` CLI)
 }
 
 func currentUser(r *http.Request) *store.User { return r.Context().Value(ctxKey{}).(authInfo).user }
 
+func currentAuthDevice(r *http.Request) *store.Device {
+	if v, ok := r.Context().Value(ctxKey{}).(authInfo); ok {
+		return v.device
+	}
+	return nil
+}
+
+// auth accepts both normal user session tokens and `dev_` device tokens (when cli_enabled is true),
+// allowing the `ice` CLI on an enrolled machine to operate all platform features seamlessly.
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if tok == "" || tok == r.Header.Get("Authorization") {
 			tok = r.URL.Query().Get("access_token")
 			if tok != "" && !strings.HasPrefix(r.URL.Path, "/api/files/") {
-				tok = "" // query tokens are only for image loaders
+				tok = ""
 			}
 		}
 		if tok == "" {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "请先登录")
+			return
+		}
+		if strings.HasPrefix(tok, "dev_") {
+			d, err := s.store.DeviceByToken(r.Context(), tok)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "设备令牌无效或已被移除")
+					return
+				}
+				s.internal(w, r, err)
+				return
+			}
+			if !d.CLIEnabled {
+				writeError(w, http.StatusForbidden, "cli_disabled", "该设备的命令行（ice CLI）权限已在 App 中关闭")
+				return
+			}
+			u, err := s.store.UserByID(r.Context(), d.UserID)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "用户不存在")
+					return
+				}
+				s.internal(w, r, err)
+				return
+			}
+			next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, authInfo{user: u, token: tok, device: d})))
 			return
 		}
 		u, err := s.store.UserByToken(r.Context(), tok)
@@ -114,6 +214,22 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, authInfo{user: u, token: tok})))
 	}
+}
+
+// baseURL returns the externally reachable URL of this server for install scripts and OAuth callbacks.
+func (s *Server) baseURL(r *http.Request) string {
+	if s.PublicURL != "" {
+		return strings.TrimRight(s.PublicURL, "/")
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := r.Header.Get("X-Forwarded-Host")
+	if host == "" {
+		host = r.Host
+	}
+	return scheme + "://" + host
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -132,7 +248,7 @@ func (s *Server) internal(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "请求格式错误")
 		return false

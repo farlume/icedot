@@ -2,7 +2,7 @@ package dev.icedot.shared
 
 import platform.Foundation.NSUserDefaults
 
-actual fun defaultServerUrl(): String = "http://mac.tue.dev:8080"
+actual fun defaultServerUrl(): String = "http://mac.tue.dev:8081"
 
 class IosKeyValueStore : KeyValueStore {
     private val defaults = NSUserDefaults.standardUserDefaults

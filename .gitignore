@@ -7,9 +7,12 @@ local.properties
 server/.env
 server/data/
 server/bin/
+server/dist/
+*.log
 iosApp/*.xcodeproj
 xcuserdata/
 .kotlin/
 *.db
 *.db-wal
 *.db-shm
+server/eval/results/

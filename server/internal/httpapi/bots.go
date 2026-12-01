@@ -1,151 +1,49 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
-	"icedot.local/server/internal/agent"
-	"icedot.local/server/internal/skills"
-	"icedot.local/server/internal/store"
+	"ice.local/server/internal/agent"
+	"ice.local/server/internal/device"
+	"ice.local/server/internal/store"
 )
 
 var (
-	Shapes  = []string{"round", "cloud", "square", "spark", "flower", "bean", "puff", "drop", "pill", "tri", "gem", "star", "hex"}
-	reColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+	Shapes    = []string{"round", "cloud", "square", "spark", "flower", "bean", "puff", "drop", "pill", "tri", "gem", "star", "hex"}
+	Providers = []string{device.ProviderClaude, device.ProviderCodex, device.ProviderPi}
+	reColor   = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+	reEnvKey  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-// withBusy fills the fields that come from the runner rather than the store:
-// whether a turn is running, and the skills the bot can use.
 func (s *Server) withBusy(b *store.Bot) *store.Bot {
 	b.Busy = s.runner.Busy(b.ID)
-	b.Skills = skills.Names(s.runner.Skills().For(b.UserID).Resolve(b.EnabledSkills))
+	if b.DeviceID != "" {
+		on := s.runner.Devices() != nil && s.runner.Devices().Online(b.DeviceID)
+		b.DeviceOnline = &on
+	}
+	if len(b.EnvEncrypted) > 0 {
+		if m, err := s.runner.DecryptEnv(b.EnvEncrypted); err == nil && len(m) > 0 {
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			b.EnvKeys = keys
+		}
+	}
 	return b
 }
 
-// skillView is a skill plus, for skills with connections, whether this user
-// has connected it.
-type skillView struct {
-	*skills.Skill
-	Connected *bool `json:"connected,omitempty"`
-	// OAuth is the provider's title ("GitHub") when the user can connect by
-	// authorizing in the browser (POST /api/skills/{name}/oauth).
-	OAuth string `json:"oauth,omitempty"`
-}
-
-func (s *Server) skillView(r *http.Request, sk *skills.Skill) skillView {
-	v := skillView{Skill: sk}
-	if c := s.runner.Connectors(); sk.Connector != nil && c != nil {
-		ok := c.Connected(r.Context(), currentUser(r).ID, sk)
-		v.Connected = &ok
-		if p := c.OAuth(sk); p != nil && s.PublicURL != "" {
-			v.OAuth = p.Title
-		}
-	}
-	return v
-}
-
-func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
-	all := s.runner.Skills().For(currentUser(r).ID).All()
-	out := make([]skillView, len(all))
-	for i, sk := range all {
-		out[i] = s.skillView(r, sk)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"skills": out})
-}
-
-// connectSkill saves the credentials for a skill's MCP servers after
-// checking that they work: {"values": {"AMAP_KEY": "…"}} → {"skill": …}.
-func (s *Server) connectSkill(w http.ResponseWriter, r *http.Request) {
-	sk, c := s.connectorSkill(w, r)
-	if sk == nil {
-		return
-	}
-	var body struct {
-		Values map[string]string `json:"values"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	if err := c.Save(r.Context(), currentUser(r).ID, sk, body.Values); err != nil {
-		writeError(w, http.StatusBadRequest, "connect_failed", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"skill": s.skillView(r, sk)})
-}
-
-// disconnectSkill forgets the user's credentials for a skill.
-func (s *Server) disconnectSkill(w http.ResponseWriter, r *http.Request) {
-	sk, c := s.connectorSkill(w, r)
-	if sk == nil {
-		return
-	}
-	if err := c.Delete(r.Context(), currentUser(r).ID, sk.Name); err != nil {
-		s.internal(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) connectorSkill(w http.ResponseWriter, r *http.Request) (*skills.Skill, *agent.Connectors) {
-	sk := s.runner.Skills().For(currentUser(r).ID).Get(r.PathValue("name"))
-	c := s.runner.Connectors()
-	switch {
-	case sk == nil:
-		writeError(w, http.StatusNotFound, "not_found", "技能不存在")
-	case sk.Connector == nil || c == nil:
-		writeError(w, http.StatusBadRequest, "invalid_request", "这个技能不需要连接")
-	default:
-		return sk, c
-	}
-	return nil, nil
-}
-
-// resolveApproval answers a bot's request that needs the user's OK
-// (installing a skill): {"approve": true|false} → the updated tool message.
-func (s *Server) resolveApproval(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Approve *bool `json:"approve"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Approve == nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "需要 approve: true 或 false")
-		return
-	}
-	m, err := s.runner.ResolveApproval(r.Context(), currentUser(r).ID, r.PathValue("id"), *body.Approve)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "请求不存在")
-	case errors.Is(err, agent.ErrApprovalDone):
-		writeError(w, http.StatusConflict, "conflict", err.Error())
-	case err != nil:
-		s.internal(w, r, err)
-	default:
-		writeJSON(w, http.StatusOK, map[string]any{"message": m})
-	}
-}
-
-// deleteSkill uninstalls one of the user's own skills.
-func (s *Server) deleteSkill(w http.ResponseWriter, r *http.Request) {
-	err := s.runner.Skills().Remove(currentUser(r).ID, r.PathValue("name"))
-	switch {
-	case errors.Is(err, skills.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "技能不存在")
-	case err != nil:
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
-	default:
-		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
-// loadBot resolves {id} for the current user, writing 404 on miss.
 func (s *Server) loadBot(w http.ResponseWriter, r *http.Request) *store.Bot {
-	b, err := s.store.Bot(r.Context(), currentUser(r).ID, r.PathValue("id"))
+	b, err := s.store.BotByIDOrName(r.Context(), currentUser(r).ID, r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "Bot 不存在")
+		writeError(w, http.StatusNotFound, "not_found", "智能体不存在")
 		return nil
 	}
 	if err != nil {
@@ -168,36 +66,24 @@ func (s *Server) listBots(w http.ResponseWriter, r *http.Request) {
 }
 
 type botBody struct {
-	Name         *string `json:"name"`
-	Shape        *string `json:"shape"`
-	Color        *string `json:"color"`
-	Instructions *string `json:"instructions"`
-	// Skills: an array of enabled skill names, or null for "all skills".
-	// Absent leaves the setting unchanged (on create: all skills).
-	Skills skillsField `json:"skills"`
+	Name           *string           `json:"name"`
+	Shape          *string           `json:"shape"`
+	Color          *string           `json:"color"`
+	Instructions   *string           `json:"instructions"`
+	DeviceID       *string           `json:"device_id"`
+	DeviceDir      *string           `json:"device_dir"`
+	Provider       *string           `json:"provider"`
+	Model          *string           `json:"model"`
+	PermissionMode *string           `json:"permission_mode"`
+	GitHubRepo     *string           `json:"github_repo"`
+	GitHubBranch   *string           `json:"github_branch"`
+	InitScript     *string           `json:"init_script"`
+	Env            map[string]string `json:"env,omitempty"`
+	ClearEnv       bool              `json:"clear_env,omitempty"`
+	RunSetup       *bool             `json:"run_setup,omitempty"`
 }
 
-// skillsField tells an absent "skills" key apart from an explicit null.
-type skillsField struct {
-	Set   bool
-	Names *[]string
-}
-
-func (f *skillsField) UnmarshalJSON(b []byte) error {
-	f.Set = true
-	if string(b) == "null" {
-		return nil
-	}
-	var names []string
-	if err := json.Unmarshal(b, &names); err != nil {
-		return err
-	}
-	f.Names = &names
-	return nil
-}
-
-// validate trims and checks the provided fields; create requires name/shape/color.
-func (b *botBody) validate(create bool, reg *skills.Registry) string {
+func (b *botBody) validate(create bool) string {
 	if b.Name != nil {
 		n := strings.TrimSpace(*b.Name)
 		b.Name = &n
@@ -209,10 +95,11 @@ func (b *botBody) validate(create bool, reg *skills.Registry) string {
 	}
 	if b.Shape != nil {
 		if !slices.Contains(Shapes, *b.Shape) {
-			return "不支持的形状"
+			return "不支持的头像形状"
 		}
 	} else if create {
-		return "请选择形状"
+		def := "round"
+		b.Shape = &def
 	}
 	if b.Color != nil {
 		if !reColor.MatchString(*b.Color) {
@@ -221,24 +108,66 @@ func (b *botBody) validate(create bool, reg *skills.Registry) string {
 		c := strings.ToUpper(*b.Color)
 		b.Color = &c
 	} else if create {
-		return "请选择颜色"
+		def := "#3B6FE0"
+		b.Color = &def
+	}
+	if b.Provider != nil {
+		p := strings.ToLower(strings.TrimSpace(*b.Provider))
+		if p == "" {
+			p = device.ProviderClaude
+		}
+		if !slices.Contains(Providers, p) {
+			return "不支持的 provider（仅支持 claude / codex / pi）"
+		}
+		b.Provider = &p
+	} else if create {
+		def := device.ProviderClaude
+		b.Provider = &def
+	}
+	if b.Model != nil {
+		m := strings.TrimSpace(*b.Model)
+		if len(m) > 120 {
+			return "模型名过长"
+		}
+		b.Model = &m
+	}
+	if b.DeviceDir != nil {
+		d := strings.TrimSpace(*b.DeviceDir)
+		if len(d) > 1000 {
+			return "工作目录过长"
+		}
+		b.DeviceDir = &d
+	}
+	if b.GitHubRepo != nil {
+		g := strings.TrimSpace(*b.GitHubRepo)
+		if len(g) > 300 {
+			return "GitHub 仓库地址过长"
+		}
+		b.GitHubRepo = &g
+	}
+	if b.GitHubBranch != nil {
+		br := strings.TrimSpace(*b.GitHubBranch)
+		if len(br) > 120 {
+			return "分支名过长"
+		}
+		b.GitHubBranch = &br
+	}
+	if b.InitScript != nil && utf8.RuneCountInString(*b.InitScript) > 10000 {
+		return "初始化脚本不能超过 10000 字符"
 	}
 	if b.Instructions != nil && utf8.RuneCountInString(*b.Instructions) > 4000 {
-		return "设定不能超过 4000 个字符"
+		return "系统设定不能超过 4000 字符"
 	}
-	if b.Skills.Names != nil {
-		seen := map[string]bool{}
-		clean := []string{}
-		for _, n := range *b.Skills.Names {
-			if reg.Get(n) == nil {
-				return "未知技能：" + n
-			}
-			if !seen[n] {
-				seen[n] = true
-				clean = append(clean, n)
-			}
+	if len(b.Env) > 100 {
+		return "环境变量不能超过 100 项"
+	}
+	for k, v := range b.Env {
+		if !reEnvKey.MatchString(k) {
+			return "环境变量名不合法：" + k
 		}
-		b.Skills.Names = &clean
+		if len(v) > 8000 {
+			return "环境变量值过长：" + k
+		}
 	}
 	return ""
 }
@@ -248,20 +177,95 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if msg := body.validate(true, s.runner.Skills().For(currentUser(r).ID)); msg != "" {
+	if msg := body.validate(true); msg != "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
-	in := store.BotInput{Name: *body.Name, Shape: *body.Shape, Color: *body.Color}
+	uid := currentUser(r).ID
+
+	// Resolve device_id: explicit, or fall back to caller's `ice` CLI device if present.
+	deviceID := ""
+	if body.DeviceID != nil {
+		deviceID = strings.TrimSpace(*body.DeviceID)
+	}
+	if deviceID == "" {
+		if d := currentAuthDevice(r); d != nil {
+			deviceID = d.ID
+		}
+	}
+	if deviceID == "" {
+		writeError(w, http.StatusBadRequest, "device_required", "请选择一台运行智能体的设备")
+		return
+	}
+	if _, err := s.store.Device(r.Context(), uid, deviceID); errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusBadRequest, "invalid_device", "所选设备不存在")
+		return
+	} else if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+
+	in := store.BotInput{
+		Name:     *body.Name,
+		Shape:    *body.Shape,
+		Color:    *body.Color,
+		DeviceID: deviceID,
+		Provider: *body.Provider,
+	}
 	if body.Instructions != nil {
 		in.Instructions = *body.Instructions
 	}
-	in.Skills = body.Skills.Names
-	b, err := s.store.CreateBot(r.Context(), currentUser(r).ID, in)
+	if body.DeviceDir != nil {
+		in.DeviceDir = *body.DeviceDir
+	}
+	if body.Model != nil {
+		in.Model = *body.Model
+	}
+	if body.PermissionMode != nil {
+		in.PermissionMode = strings.TrimSpace(*body.PermissionMode)
+	}
+	if body.GitHubRepo != nil {
+		in.GitHubRepo = *body.GitHubRepo
+	}
+	if body.GitHubBranch != nil {
+		in.GitHubBranch = *body.GitHubBranch
+	}
+	if body.InitScript != nil {
+		in.InitScript = *body.InitScript
+	}
+	if len(body.Env) > 0 {
+		sealed, err := s.runner.EncryptEnv(body.Env)
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		in.EnvEncrypted = sealed
+	}
+
+	needsSetup := in.GitHubRepo != "" || strings.TrimSpace(in.InitScript) != ""
+	if body.RunSetup != nil {
+		needsSetup = *body.RunSetup
+	}
+	if needsSetup {
+		in.SetupStatus = store.SetupPending
+	} else {
+		in.SetupStatus = store.SetupReady
+	}
+
+	b, err := s.store.CreateBot(r.Context(), uid, in)
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
+	if needsSetup {
+		if err := s.runner.StartSetup(r.Context(), uid, b); err != nil {
+			s.log.Warn("auto setup could not start", "bot", b.ID, "err", err)
+		}
+		if refreshed, err := s.store.Bot(r.Context(), uid, b.ID); err == nil {
+			b = refreshed
+		}
+	}
+	s.NotifyUser(uid, "bot_changed", map[string]any{"bot_id": b.ID, "kind": "created"})
 	writeJSON(w, http.StatusCreated, s.withBusy(b))
 }
 
@@ -271,42 +275,138 @@ func (s *Server) getBot(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) getBotEnv(w http.ResponseWriter, r *http.Request) {
+	b := s.loadBot(w, r)
+	if b == nil {
+		return
+	}
+	env, err := s.runner.DecryptEnv(b.EnvEncrypted)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if env == nil {
+		env = map[string]string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"env": env})
+}
+
 func (s *Server) updateBot(w http.ResponseWriter, r *http.Request) {
+	existing := s.loadBot(w, r)
+	if existing == nil {
+		return
+	}
 	var body botBody
 	if !decode(w, r, &body) {
 		return
 	}
-	if msg := body.validate(false, s.runner.Skills().For(currentUser(r).ID)); msg != "" {
+	if msg := body.validate(false); msg != "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
-	b, err := s.store.UpdateBot(r.Context(), currentUser(r).ID, r.PathValue("id"),
-		store.BotPatch{Name: body.Name, Shape: body.Shape, Color: body.Color, Instructions: body.Instructions,
-			Skills: body.Skills.Names, AllSkills: body.Skills.Set && body.Skills.Names == nil})
+	uid := currentUser(r).ID
+	if body.DeviceID != nil && *body.DeviceID != "" {
+		if _, err := s.store.Device(r.Context(), uid, *body.DeviceID); errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusBadRequest, "invalid_device", "所选设备不存在")
+			return
+		} else if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+	}
+
+	patch := store.BotPatch{
+		Name:           body.Name,
+		Shape:          body.Shape,
+		Color:          body.Color,
+		Instructions:   body.Instructions,
+		DeviceID:       body.DeviceID,
+		DeviceDir:      body.DeviceDir,
+		Provider:       body.Provider,
+		Model:          body.Model,
+		PermissionMode: body.PermissionMode,
+		GitHubRepo:     body.GitHubRepo,
+		GitHubBranch:   body.GitHubBranch,
+		InitScript:     body.InitScript,
+	}
+	if body.ClearEnv {
+		patch.SetEnv = true
+		patch.EnvEncrypted = nil
+	} else if body.Env != nil {
+		sealed, err := s.runner.EncryptEnv(body.Env)
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		patch.SetEnv = true
+		patch.EnvEncrypted = sealed
+	}
+	b, err := s.store.UpdateBot(r.Context(), uid, existing.ID, patch)
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "Bot 不存在")
+		writeError(w, http.StatusNotFound, "not_found", "智能体不存在")
 		return
 	}
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
+	// If provider or device changed, clear the old provider session ID so the next turn starts cleanly.
+	if (body.Provider != nil && *body.Provider != existing.Provider) || (body.DeviceID != nil && *body.DeviceID != existing.DeviceID) {
+		_ = s.store.SetSessionDeviceSession(r.Context(), b.ID, b.ActiveSessionID, "")
+		b.DeviceSession = ""
+	}
+	s.NotifyUser(uid, "bot_changed", map[string]any{"bot_id": b.ID, "kind": "updated"})
 	writeJSON(w, http.StatusOK, s.withBusy(b))
 }
 
 func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	err := s.store.DeleteBot(r.Context(), currentUser(r).ID, id)
+	b := s.loadBot(w, r)
+	if b == nil {
+		return
+	}
+	uid := currentUser(r).ID
+	err := s.store.DeleteBot(r.Context(), uid, b.ID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "not_found", "Bot 不存在")
-	case errors.Is(err, store.ErrConflict):
-		writeError(w, http.StatusConflict, "default_bot", "默认 Bot 不能删除")
+		writeError(w, http.StatusNotFound, "not_found", "智能体不存在")
 	case err != nil:
 		s.internal(w, r, err)
 	default:
-		s.runner.Stop(id)
-		s.runner.ForgetBot(id)
+		s.runner.Stop(b.ID)
+		s.NotifyUser(uid, "bot_deleted", map[string]any{"bot_id": b.ID})
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func (s *Server) runBotSetup(w http.ResponseWriter, r *http.Request) {
+	b := s.loadBot(w, r)
+	if b == nil {
+		return
+	}
+	err := s.runner.StartSetup(r.Context(), currentUser(r).ID, b)
+	switch {
+	case errors.Is(err, agent.ErrBusy):
+		writeError(w, http.StatusConflict, "setup_busy", "初始化正在进行中")
+	case err != nil:
+		writeError(w, http.StatusConflict, "setup_failed", err.Error())
+	default:
+		if refreshed, err := s.store.Bot(r.Context(), currentUser(r).ID, b.ID); err == nil {
+			b = s.withBusy(refreshed)
+		}
+		writeJSON(w, http.StatusAccepted, b)
+	}
+}
+
+func (s *Server) streamBotSetup(w http.ResponseWriter, r *http.Request) {
+	b := s.loadBot(w, r)
+	if b == nil {
+		return
+	}
+	events, unsub, ok := s.runner.AttachSetup(b.ID)
+	if !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	defer unsub()
+	s.streamEvents(w, r, events)
 }

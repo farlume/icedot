@@ -2,7 +2,7 @@ package dev.icedot.shared
 
 import java.util.prefs.Preferences
 
-actual fun defaultServerUrl(): String = "http://mac.tue.dev:8080"
+actual fun defaultServerUrl(): String = "http://mac.tue.dev:8081"
 
 class JvmKeyValueStore(node: String = "dev/icedot") : KeyValueStore {
     private val prefs = Preferences.userRoot().node(node)

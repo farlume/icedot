@@ -12,6 +12,16 @@ expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
 @Composable
 expect fun rememberImagePicker(onPicked: (PickedImage) -> Unit): () -> Unit
 
+/**
+ * 返回一个打开系统文件选择器的函数（任意类型，PDF、Word、表格、压缩包…）。
+ * 超过 [MaxUploadBytes] 的文件不读入内存，回调 onError。
+ */
+@Composable
+expect fun rememberFilePicker(onPicked: (PickedImage) -> Unit, onError: (String) -> Unit): () -> Unit
+
+/** 服务端对非图片上传的上限。 */
+const val MaxUploadBytes = 50L * 1024 * 1024
+
 internal val SupportedImageMimes = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
 
 /** 把下载好的文件交给系统打开/分享/保存。 */
@@ -28,3 +38,7 @@ interface FileActions {
 
 @Composable
 expect fun rememberFileActions(): FileActions
+
+/** 返回一个将纯文本写入系统剪贴板的函数（全平台无弃用告警实现）。 */
+@Composable
+expect fun rememberCopyToClipboard(): (String) -> Unit

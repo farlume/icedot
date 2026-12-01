@@ -13,23 +13,245 @@ data class User(
     val label: String get() = displayName.ifBlank { username }
 }
 
+// ---- Devices & Capabilities ----
+
+@Serializable
+data class ModelInfo(
+    val id: String,
+    val label: String = "",
+    val description: String = "",
+) {
+    val displayLabel: String get() = label.ifBlank { id }
+}
+
+@Serializable
+data class ProviderCapability(
+    val id: String,
+    val name: String = "",
+    val installed: Boolean = false,
+    val version: String = "",
+    @SerialName("default_model") val defaultModel: String = "",
+    val models: List<ModelInfo> = emptyList(),
+) {
+    val displayName: String
+        get() = name.ifBlank { providerDisplayName(id) }
+}
+
+@Serializable
+data class DeviceCapabilities(
+    val version: String = "",
+    val platform: String = "",
+    val hostname: String = "",
+    @SerialName("home_dir") val homeDir: String = "",
+    val providers: List<ProviderCapability> = emptyList(),
+)
+
+@Serializable
+data class Device(
+    val id: String,
+    val name: String,
+    val platform: String = "",
+    val hostname: String = "",
+    @SerialName("home_dir") val homeDir: String = "",
+    val capabilities: DeviceCapabilities = DeviceCapabilities(),
+    @SerialName("cli_enabled") val cliEnabled: Boolean = true,
+    val online: Boolean = false,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("last_seen_at") val lastSeenAt: String? = null,
+) {
+    val installedProviders: List<ProviderCapability>
+        get() = capabilities.providers.filter { it.installed }
+
+    fun provider(id: String): ProviderCapability? =
+        capabilities.providers.firstOrNull { it.id == id }
+}
+
+@Serializable
+data class DevicesSnapshot(
+    val devices: List<Device> = emptyList(),
+    @SerialName("latest_cli_version") val latestCliVersion: String = "",
+)
+
+@Serializable
+data class PairingSession(
+    val id: String,
+    val token: String,
+    @SerialName("install_cmd") val installCmd: String,
+    @SerialName("install_cmd_win") val installCmdWin: String = "",
+    @SerialName("expires_at") val expiresAt: String = "",
+)
+
+@Serializable
+data class DeviceLogsResponse(
+    val path: String = "",
+    val lines: List<String> = emptyList(),
+    val error: String = "",
+)
+
+@Serializable
+data class GitStatusResponse(
+    val dir: String = "",
+    @SerialName("is_git") val isGit: Boolean = false,
+    val branch: String = "",
+    val ahead: Int = 0,
+    val behind: Int = 0,
+    val staged: Int = 0,
+    val modified: Int = 0,
+    val untracked: Int = 0,
+    @SerialName("short_status") val shortStatus: String = "",
+    val error: String = "",
+) {
+    val dirtyCount: Int get() = staged + modified + untracked
+}
+
+@Serializable
+data class PairingStatus(
+    val id: String,
+    val status: String = "pending",
+    @SerialName("device_id") val deviceId: String = "",
+    val device: Device? = null,
+    @SerialName("expires_at") val expiresAt: String = "",
+)
+
+@Serializable
+data class DirEntry(
+    val name: String,
+    val path: String,
+    @SerialName("is_git") val isGit: Boolean = false,
+)
+
+@Serializable
+data class ListDirsResponse(
+    val path: String = "",
+    val parent: String = "",
+    val dirs: List<DirEntry> = emptyList(),
+    val error: String = "",
+)
+
+// ---- GitHub ----
+
+@Serializable
+data class GitHubStatus(
+    val connected: Boolean = false,
+    val username: String = "",
+    @SerialName("oauth_available") val oauthAvailable: Boolean = false,
+    @SerialName("install_url") val installUrl: String = "",
+)
+
+@Serializable
+data class GitHubRepo(
+    @SerialName("full_name") val fullName: String,
+    val private: Boolean = false,
+    @SerialName("default_branch") val defaultBranch: String = "main",
+    val description: String = "",
+    @SerialName("clone_url") val cloneUrl: String = "",
+)
+
+@Serializable
+internal data class GitHubReposResponse(val repos: List<GitHubRepo> = emptyList())
+
+// ---- Agents (Bots) ----
+
+object ProviderId {
+    const val CLAUDE = "claude"
+    const val CODEX = "codex"
+    const val PI = "pi"
+    val all = listOf(CLAUDE, CODEX, PI)
+}
+
+fun providerDisplayName(id: String): String = when (id.lowercase()) {
+    ProviderId.CLAUDE -> "Claude Code"
+    ProviderId.CODEX -> "Codex"
+    ProviderId.PI -> "Pi"
+    else -> id.ifBlank { "Claude Code" }
+}
+
+object SetupStatus {
+    const val READY = "ready"
+    const val PENDING = "pending"
+    const val RUNNING = "running"
+    const val FAILED = "failed"
+}
+
 @Serializable
 data class Bot(
     val id: String,
     val name: String,
     val shape: String = "round",
-    val color: String = "#111111",
+    val color: String = "#3B6FE0",
     val instructions: String = "",
-    /** Skills this bot may use (resolved by the server). */
-    val skills: List<String> = emptyList(),
     @SerialName("is_default") val isDefault: Boolean = false,
     val unread: Boolean = false,
     val busy: Boolean = false,
+    @SerialName("device_id") val deviceId: String = "",
+    @SerialName("device_name") val deviceName: String = "",
+    @SerialName("device_dir") val deviceDir: String = "",
+    @SerialName("device_online") val deviceOnline: Boolean? = null,
+    val provider: String = ProviderId.CLAUDE,
+    val model: String = "",
+    @SerialName("permission_mode") val permissionMode: String = "",
+    @SerialName("github_repo") val githubRepo: String = "",
+    @SerialName("github_branch") val githubBranch: String = "",
+    @SerialName("init_script") val initScript: String = "",
+    @SerialName("env_keys") val envKeys: List<String> = emptyList(),
+    @SerialName("setup_status") val setupStatus: String = SetupStatus.READY,
+    @SerialName("setup_log") val setupLog: String = "",
+    @SerialName("setup_error") val setupError: String = "",
+    @SerialName("active_session_id") val activeSessionId: String = "",
     @SerialName("last_message_preview") val lastMessagePreview: String? = null,
     @SerialName("last_message_at") val lastMessageAt: String? = null,
     @SerialName("created_at") val createdAt: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
+) {
+    val providerName: String get() = providerDisplayName(provider)
+    val isOnline: Boolean get() = deviceOnline == true
+    val needsSetupAttention: Boolean get() = setupStatus == SetupStatus.PENDING || setupStatus == SetupStatus.RUNNING || setupStatus == SetupStatus.FAILED
+}
+
+data class BotDraft(
+    val name: String,
+    val shape: String,
+    val color: String,
+    val instructions: String = "",
+    val deviceId: String = "",
+    val deviceDir: String = "",
+    val provider: String = ProviderId.CLAUDE,
+    val model: String = "",
+    val permissionMode: String = "",
+    val githubRepo: String = "",
+    val githubBranch: String = "",
+    val initScript: String = "",
+    /** null = keep existing env on PATCH; non-null = replace env map. */
+    val env: Map<String, String>? = null,
+    val clearEnv: Boolean = false,
+    val runSetup: Boolean? = null,
 )
+
+@Serializable
+data class BotSession(
+    val id: String,
+    @SerialName("bot_id") val botId: String = "",
+    val title: String = "",
+    @SerialName("message_count") val messageCount: Int = 0,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class BotSessionsResponse(
+    val sessions: List<BotSession> = emptyList(),
+    @SerialName("active_session_id") val activeSessionId: String = "",
+)
+
+@Serializable
+internal data class DeleteSessionResponse(
+    @SerialName("active_session_id") val activeSessionId: String = "",
+)
+
+@Serializable
+internal data class BotEnvResponse(val env: Map<String, String> = emptyMap())
+
+// ---- Messages & Attachments ----
 
 @Serializable
 data class Attachment(
@@ -111,6 +333,7 @@ object MessageStatus {
 data class Message(
     val id: String,
     @SerialName("bot_id") val botId: String = "",
+    @SerialName("session_id") val sessionId: String = "",
     val role: String,
     val text: String = "",
     val attachments: List<Attachment> = emptyList(),
@@ -121,7 +344,6 @@ data class Message(
     @SerialName("created_at") val createdAt: String = "",
     /** Model call (assistant) or tool run (tool) time, in milliseconds. */
     @SerialName("duration_ms") val durationMs: Long = 0,
-    /** Something the bot asked to do that waits for the user's OK. */
     val approval: Approval? = null,
 )
 
@@ -129,72 +351,36 @@ data class Message(
 data class Approval(
     val id: String,
     val kind: String = "",
-    /** pending · approved · rejected · failed */
     val status: String = "pending",
-    val skill: SkillInfo? = null,
-    /** kind "mcp_call": a connected app's action the bot wants to run. */
-    val tool: ToolInfo? = null,
-    /** kind "update_instructions": the bot proposes a new version of its own setting. */
-    val instructions: InstructionsInfo? = null,
     val error: String? = null,
 ) {
     val pending: Boolean get() = status == "pending"
 }
 
 @Serializable
-data class InstructionsInfo(
-    val old: String = "",
-    val new: String = "",
-    val reason: String = "",
-)
-
-@Serializable
-data class ToolInfo(
-    val skill: String = "",
-    @SerialName("skill_title") val skillTitle: String = "",
-    val server: String = "",
-    val host: String = "",
-    val tool: String = "",
-    val title: String = "",
-    val description: String? = null,
-    /** Pretty-printed JSON arguments. */
-    val arguments: String = "",
-)
-
-@Serializable
-data class SkillInfo(
-    val name: String,
-    val title: String = "",
-    val description: String = "",
-    val compatibility: String? = null,
-    val license: String? = null,
-    val from: String = "",
-    val files: List<String> = emptyList(),
-    /** Hosts of the MCP servers the skill connects to. */
-    val connects: List<String> = emptyList(),
-    val replaces: Boolean = false,
-)
-
-@Serializable
-data class AuthResponse(val token: String, val user: User)
-
-@Serializable
-data class BotsResponse(val bots: List<Bot> = emptyList())
-
-@Serializable
 data class MessagesPage(
     val messages: List<Message> = emptyList(),
     @SerialName("has_more") val hasMore: Boolean = false,
+    @SerialName("session_id") val sessionId: String = "",
 )
-
-@Serializable
-data class MessagesResponse(val messages: List<Message> = emptyList())
 
 @Serializable
 data class SearchResponse(
     val bots: List<Bot> = emptyList(),
     val messages: List<Message> = emptyList(),
 )
+
+@Serializable
+data class AuthResponse(
+    val token: String,
+    val user: User,
+)
+
+@Serializable
+internal data class BotsResponse(val bots: List<Bot> = emptyList())
+
+@Serializable
+internal data class MessagesResponse(val messages: List<Message> = emptyList())
 
 @Serializable
 internal data class RegisterRequest(
@@ -204,7 +390,7 @@ internal data class RegisterRequest(
     @SerialName("invite_code") val inviteCode: String? = null,
 )
 
-/** How sign-up works on a server: "invite" (needs a code), "open" or "closed". */
+/** How new accounts sign up on this server: "open", "invite" or "closed". */
 @Serializable
 data class AuthOptions(val registration: String = "invite")
 
@@ -212,76 +398,18 @@ data class AuthOptions(val registration: String = "invite")
 internal data class LoginRequest(val username: String, val password: String)
 
 @Serializable
-data class BotDraft(
-    val name: String,
-    val shape: String,
-    val color: String,
-    val instructions: String = "",
-    /** Enabled skill names; null = every skill on the server, including ones added later. */
-    val skills: List<String>? = null,
-)
-
-@Serializable
-data class Skill(
-    val name: String,
-    val title: String = "",
-    val description: String = "",
-    /** "builtin" (comes with the server) or "user" (installed by one of the user's bots). */
-    val source: String = "builtin",
-    /** Remote MCP servers the skill brings (its .mcp.json); null for plain skills. */
-    val connector: Connector? = null,
-    /** For skills with a connector: whether this user has filled in what it needs. */
-    val connected: Boolean? = null,
-    /** Provider title ("GitHub") when the skill connects by authorizing in the browser instead of pasting a key. */
-    val oauth: String? = null,
-) {
-    val isApp: Boolean get() = connector != null
-    val displayTitle: String get() = title.ifBlank { name }
-    val installed: Boolean get() = source == "user"
-
-    /** First sentence of the description: what it does, without the "use when…" hints meant for the model. */
-    val summary: String get() {
-        val zh = description.indexOf('。').takeIf { it >= 0 }?.plus(1)
-        val en = description.indexOf(". ").takeIf { it >= 0 }?.plus(1)
-        val end = listOfNotNull(zh, en).minOrNull() ?: return description
-        return if (end < description.length) description.substring(0, end) else description
-    }
-}
-
-@Serializable
-data class Connector(
-    val servers: List<ConnectorServer> = emptyList(),
-    val credentials: List<Credential> = emptyList(),
-)
-
-@Serializable
-data class ConnectorServer(val name: String, val host: String = "")
-
-@Serializable
-data class Credential(
-    val name: String,
-    val title: String = "",
-    val help: String? = null,
-    /** Where to get the value. */
-    val url: String? = null,
-)
-
-@Serializable
-internal data class SkillEnvelope(val skill: Skill)
-
-@Serializable
 internal data class UrlEnvelope(val url: String)
-
-@Serializable
-internal data class SkillsResponse(val skills: List<Skill> = emptyList())
 
 @Serializable
 internal data class SendMessageRequest(
     val text: String,
     @SerialName("attachment_ids") val attachmentIds: List<String> = emptyList(),
+    /** Bot busy: add the message to the running turn instead of failing. */
+    val queue: Boolean = false,
+    @SerialName("session_id") val sessionId: String = "",
 )
 
-/** 与服务端约定的固定形状与调色板（docs/api.md）。 */
+/** 与服务端约定的固定形状与调色板（13 种形状 × 12 种颜色）。 */
 object BotLook {
     val shapes = listOf(
         "round", "cloud", "square", "spark", "flower", "bean", "puff",
@@ -293,40 +421,40 @@ object BotLook {
     )
 }
 
-/** A wake-up the bot set for itself (schedule_task). Texts are formatted by the server. */
+// ---- Schedules ----
+
 @Serializable
 data class ScheduledTask(
     val id: String,
+    @SerialName("bot_id") val botId: String = "",
+    @SerialName("bot_name") val botName: String = "",
     val prompt: String = "",
+    @SerialName("cron_expr") val cronExpr: String = "",
+    @SerialName("every_minutes") val everyMinutes: Int = 0,
     @SerialName("next_text") val nextText: String = "",
     @SerialName("repeat_text") val repeatText: String = "",
     val runs: Int = 0,
 )
 
-/** A long command the bot runs in the background (start_job). */
 @Serializable
-data class BackgroundJob(
-    val id: String,
-    val title: String = "",
-    val command: String = "",
-    /** running · done · failed · timeout · stopped · lost */
-    val status: String = "",
-    @SerialName("status_text") val statusText: String = "",
-    val detail: String = "",
-) {
-    val running: Boolean get() = status == "running"
-}
+data class ScheduleDraft(
+    val prompt: String,
+    val at: String = "",
+    @SerialName("in_minutes") val inMinutes: Int = 0,
+    @SerialName("every_minutes") val everyMinutes: Int = 0,
+    @SerialName("cron_expr") val cronExpr: String = "",
+    val timezone: String = "",
+    @SerialName("max_runs") val maxRuns: Int = 0,
+)
 
 @Serializable
 data class TasksResponse(
     val schedules: List<ScheduledTask> = emptyList(),
-    val jobs: List<BackgroundJob> = emptyList(),
 )
 
 /** Something to tell the user while the app is in the background (GET /api/notifications). */
 @Serializable
 data class NotificationItem(
-    /** Stable per event: show each key once. */
     val key: String,
     @SerialName("bot_id") val botId: String,
     @SerialName("bot_name") val botName: String = "",

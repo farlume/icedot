@@ -1,19 +1,22 @@
-# Run the icedot server in Docker:
+# Run the Ice server in Docker:
 #
 #   cd server
-#   docker compose --profile build build     # server image + sandbox image (first time / after changes)
-#   docker compose up -d
+#   cp .env.example .env
+#   docker compose up -d --build
 #   docker compose logs -f server
 #
-# Settings come from .env (see .env.example). The server starts sandbox
-# containers through the host's Docker socket, and the host's Docker resolves
-# `-v` paths on the host. So data/ and skills/ are mounted at the SAME absolute
-# path inside the container as on the host; that path is ICEDOT_DIR, by
-# default this directory. Set ICEDOT_DIR in .env (or the shell) when running
-# from somewhere PWD is not set, e.g. a systemd unit.
+# Optional HTTPS / Remote Access profiles:
+#   1) Automatic HTTPS with Caddy (requires a domain pointing to this host):
+#        cp Caddyfile.example Caddyfile   # edit domain
+#        # set PUBLIC_URL=https://your.domain in .env
+#        docker compose --profile caddy up -d --build
 #
-# Do not run a host icedot-server on the same data/ at the same time.
-# Anything with access to the Docker socket is effectively root on the host.
+#   2) Zero-port Cloudflare Tunnel (works behind home NAT / CGNAT):
+#        # set CLOUDFLARED_TOKEN=... and PUBLIC_URL=https://your.domain in .env
+#        docker compose --profile tunnel up -d --build
+#
+#   3) Tailscale Serve / Funnel (host-level, zero extra container):
+#        tailscale serve --bg 8081   # or: tailscale funnel --bg 8081
 
 name: icedot
 
@@ -24,26 +27,54 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      ICEDOT_DATA_DIR: ${ICEDOT_DIR:-${PWD}}/data
-      SKILLS_DIR: ${ICEDOT_DIR:-${PWD}}/skills
+      ICE_ADDR: :8081
+      ICE_DATA_DIR: /data
+      ICE_BIN_DIR: /opt/ice/dist
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ${ICEDOT_DIR:-${PWD}}/data:${ICEDOT_DIR:-${PWD}}/data
-      - ${ICEDOT_DIR:-${PWD}}/skills:${ICEDOT_DIR:-${PWD}}/skills:ro
-      # Backups on another disk (BACKUP_DIR in .env), same path inside and out:
-      # - /mnt/backup/icedot:/mnt/backup/icedot
-    # Only local: put a TLS reverse proxy (Lucky, Caddy, nginx) in front.
+      - ./data:/data
     ports:
-      - "127.0.0.1:${ICEDOT_PORT:-8080}:8080"
-    # Longer than SHUTDOWN_GRACE (2m by default) so running replies can finish.
+      - "127.0.0.1:${ICE_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/healthz >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    # Longer than SHUTDOWN_GRACE (2m by default) so running turns can finish.
     stop_grace_period: 3m
     logging:
       driver: json-file
       options: { max-size: "20m", max-file: "5" }
 
-  # Image the server runs bot commands in (SANDBOX_IMAGE). Only built, never
-  # started: `docker compose --profile build build`.
-  sandbox:
-    build: ./sandbox
-    image: icedot-sandbox:3
-    profiles: [build]
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on:
+      - server
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARED_TOKEN:-}
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,5 +1,5 @@
-// Package store persists users, bots, the per-bot conversation, memories and
-// uploaded files in SQLite.
+// Package store persists users, devices, agents (bots), conversations,
+// schedules, credentials and uploaded files in SQLite.
 package store
 
 import (
@@ -102,12 +102,9 @@ var migrations = []string{
 		created_at TEXT NOT NULL
 	);`,
 	`ALTER TABLE files ADD COLUMN name TEXT NOT NULL DEFAULT '';`,
-	// NULL = every skill on the server (the default); otherwise a JSON array of names.
 	`ALTER TABLE bots ADD COLUMN skills TEXT;`,
 	`ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;`,
-	// JSON Approval on tool messages that wait for the user (e.g. installing a skill).
 	`ALTER TABLE messages ADD COLUMN approval TEXT;`,
-	// Values a user filled in for a skill's MCP connections, encrypted by the caller.
 	`CREATE TABLE skill_credentials (
 		user_id TEXT NOT NULL,
 		skill TEXT NOT NULL,
@@ -115,7 +112,6 @@ var migrations = []string{
 		updated_at TEXT NOT NULL,
 		PRIMARY KEY (user_id, skill)
 	);`,
-	// Invite codes for registration; users remember which one they used.
 	`CREATE TABLE invites (
 		code TEXT PRIMARY KEY,
 		note TEXT NOT NULL DEFAULT '',
@@ -126,22 +122,6 @@ var migrations = []string{
 		created_at TEXT NOT NULL
 	);
 	ALTER TABLE users ADD COLUMN invite_code TEXT;`,
-	// Model usage per user, bot, local day and model; images and videos are counted per call.
-	`CREATE TABLE usage (
-		user_id TEXT NOT NULL,
-		bot_id TEXT NOT NULL,
-		day TEXT NOT NULL,
-		model TEXT NOT NULL,
-		calls INTEGER NOT NULL DEFAULT 0,
-		prompt_tokens INTEGER NOT NULL DEFAULT 0,
-		completion_tokens INTEGER NOT NULL DEFAULT 0,
-		cached_tokens INTEGER NOT NULL DEFAULT 0,
-		images INTEGER NOT NULL DEFAULT 0,
-		videos INTEGER NOT NULL DEFAULT 0,
-		PRIMARY KEY (user_id, bot_id, day, model)
-	);
-	CREATE INDEX usage_day ON usage(day);`,
-	// Wake-ups a bot set for itself, and long commands it runs in the background.
 	`CREATE TABLE schedules (
 		id TEXT PRIMARY KEY,
 		user_id TEXT NOT NULL,
@@ -170,6 +150,62 @@ var migrations = []string{
 		ended_at TEXT
 	);
 	CREATE INDEX jobs_bot ON jobs(bot_id, started_at);`,
+	`ALTER TABLE messages ADD COLUMN views TEXT NOT NULL DEFAULT '[]';`,
+	`CREATE TABLE devices (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		platform TEXT NOT NULL DEFAULT '',
+		token_hash TEXT NOT NULL UNIQUE,
+		created_at TEXT NOT NULL,
+		last_seen_at TEXT
+	);
+	CREATE INDEX devices_user ON devices(user_id);
+	ALTER TABLE bots ADD COLUMN device_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE bots ADD COLUMN device_dir TEXT NOT NULL DEFAULT '';
+	ALTER TABLE bots ADD COLUMN device_session TEXT NOT NULL DEFAULT '';`,
+	// Ice extensions: one-time pairing tokens, device capabilities & CLI flag,
+	// multi-provider agent configuration, GitHub binding, init script, encrypted
+	// env vars, setup status/log, and cron schedules.
+	`CREATE TABLE device_pairing_tokens (
+		id TEXT PRIMARY KEY,
+		token_hash TEXT NOT NULL UNIQUE,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		expires_at TEXT NOT NULL,
+		used_at TEXT,
+		device_id TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL
+	);
+	CREATE INDEX pairing_user ON device_pairing_tokens(user_id);
+	ALTER TABLE devices ADD COLUMN hostname TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN home_dir TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN capabilities TEXT NOT NULL DEFAULT '{}';
+	ALTER TABLE devices ADD COLUMN cli_enabled INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE bots ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude';
+	ALTER TABLE bots ADD COLUMN model TEXT NOT NULL DEFAULT '';
+	ALTER TABLE bots ADD COLUMN permission_mode TEXT NOT NULL DEFAULT '';
+	ALTER TABLE bots ADD COLUMN github_repo TEXT NOT NULL DEFAULT '';
+	ALTER TABLE bots ADD COLUMN github_branch TEXT NOT NULL DEFAULT '';
+	ALTER TABLE bots ADD COLUMN init_script TEXT NOT NULL DEFAULT '';
+	ALTER TABLE bots ADD COLUMN env_encrypted BLOB;
+	ALTER TABLE bots ADD COLUMN setup_status TEXT NOT NULL DEFAULT 'ready';
+	ALTER TABLE bots ADD COLUMN setup_log TEXT NOT NULL DEFAULT '';
+	ALTER TABLE bots ADD COLUMN setup_error TEXT NOT NULL DEFAULT '';
+	ALTER TABLE schedules ADD COLUMN cron_expr TEXT NOT NULL DEFAULT '';
+	ALTER TABLE schedules ADD COLUMN timezone TEXT NOT NULL DEFAULT '';`,
+	// Multi-session (threads) per agent.
+	`CREATE TABLE bot_sessions (
+		id TEXT PRIMARY KEY,
+		bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+		title TEXT NOT NULL DEFAULT '默认对话',
+		device_session TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	);
+	CREATE INDEX bot_sessions_bot ON bot_sessions(bot_id, updated_at);
+	ALTER TABLE bots ADD COLUMN active_session_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE messages ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
+	CREATE INDEX messages_bot_session ON messages(bot_id, session_id, id);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -207,8 +243,12 @@ func parseTime(s string) time.Time {
 	return t
 }
 
-// BackupTo writes a consistent copy of the database to path (which must not
-// exist) while the server keeps running.
+// Ping verifies the SQLite database connection is healthy.
+func (s *Store) Ping(ctx context.Context) error {
+	return s.db.PingContext(ctx)
+}
+
+// BackupTo writes a consistent copy of the database to path while the server keeps running.
 func (s *Store) BackupTo(ctx context.Context, path string) error {
 	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path)
 	return err

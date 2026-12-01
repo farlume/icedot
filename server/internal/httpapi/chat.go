@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"icedot.local/server/internal/agent"
-	"icedot.local/server/internal/files"
-	"icedot.local/server/internal/store"
+	"ice.local/server/internal/agent"
+	"ice.local/server/internal/files"
+	"ice.local/server/internal/store"
 )
 
 func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
@@ -27,7 +27,13 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 		limit = 50
 	}
 	before := r.URL.Query().Get("before")
-	msgs, more, err := s.store.Messages(r.Context(), b.ID, before, limit)
+	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
+	if sessionID == "" {
+		if bs, err := s.store.EnsureDefaultSession(r.Context(), b.ID); err == nil {
+			sessionID = bs.ID
+		}
+	}
+	msgs, more, err := s.store.MessagesInSession(r.Context(), b.ID, sessionID, before, limit)
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -38,7 +44,7 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "has_more": more})
+	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs, "has_more": more, "session_id": sessionID})
 }
 
 func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +55,9 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text          string   `json:"text"`
 		AttachmentIDs []string `json:"attachment_ids"`
+		Queue         bool     `json:"queue"`
+		ClientID      string   `json:"client_id"`
+		SessionID     string   `json:"session_id"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -59,17 +68,33 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if utf8.RuneCountInString(req.Text) > 20000 || len(req.AttachmentIDs) > 9 {
-		writeError(w, http.StatusBadRequest, "invalid_request", "消息过长或图片过多")
+		writeError(w, http.StatusBadRequest, "invalid_request", "消息过长或附件过多")
 		return
 	}
-	events, unsub, err := s.runner.Send(r.Context(), currentUser(r).ID, b, req.Text, req.AttachmentIDs)
+	uid := currentUser(r).ID
+	events, unsub, err := s.runner.SendInSession(r.Context(), uid, b, strings.TrimSpace(req.SessionID), req.Text, req.AttachmentIDs)
+	for try := 0; req.Queue && errors.Is(err, agent.ErrBusy) && try < 50; try++ {
+		id, qerr := s.runner.Interject(r.Context(), uid, b, req.Text, req.AttachmentIDs, truncate(req.ClientID, 64))
+		if qerr == nil {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusAccepted)
+			data, _ := json.Marshal(map[string]string{"queue_id": id})
+			_, _ = fmt.Fprintf(w, "event: queued\ndata: %s\n\n", data)
+			return
+		}
+		if !errors.Is(qerr, agent.ErrNotRunning) {
+			err = qerr
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+		events, unsub, err = s.runner.SendInSession(r.Context(), uid, b, strings.TrimSpace(req.SessionID), req.Text, req.AttachmentIDs)
+	}
 	switch {
 	case errors.Is(err, agent.ErrDraining):
 		writeError(w, http.StatusServiceUnavailable, "restarting", err.Error())
-	case errors.Is(err, agent.ErrQuota):
-		writeError(w, http.StatusTooManyRequests, "quota_exceeded", err.Error())
+		return
 	case errors.Is(err, agent.ErrBusy):
-		writeError(w, http.StatusConflict, "bot_busy", "Bot 正在回复，请稍候")
+		writeError(w, http.StatusConflict, "bot_busy", "智能体正在回复，请稍候")
 		return
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusBadRequest, "invalid_request", "附件不存在")
@@ -82,8 +107,6 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	s.streamEvents(w, r, events)
 }
 
-// attachStream re-joins the bot's running turn: the turn's events so far are
-// replayed, then it continues live. 204 when no turn is running.
 func (s *Server) attachStream(w http.ResponseWriter, r *http.Request) {
 	b := s.loadBot(w, r)
 	if b == nil {
@@ -98,8 +121,6 @@ func (s *Server) attachStream(w http.ResponseWriter, r *http.Request) {
 	s.streamEvents(w, r, events)
 }
 
-// streamEvents writes turn events as SSE until the turn ends or the client
-// goes away. Disconnecting does not cancel the turn.
 func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, events <-chan agent.Event) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
@@ -131,6 +152,42 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request, events <-c
 			_ = rc.Flush()
 		}
 	}
+}
+
+func (s *Server) newSession(w http.ResponseWriter, r *http.Request) {
+	b := s.loadBot(w, r)
+	if b == nil {
+		return
+	}
+	if s.runner.Busy(b.ID) {
+		writeError(w, http.StatusConflict, "bot_busy", "智能体正在运行，请等它完成或先停止")
+		return
+	}
+	bs, err := s.store.CreateBotSession(r.Context(), b.ID, "新对话", true)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	m := &store.Message{
+		BotID:     b.ID,
+		SessionID: bs.ID,
+		Role:      "assistant",
+		Status:    store.StatusComplete,
+		Text:      "已开启新会话：从下一条消息起，智能体不再携带之前的上下文（旧会话仍可在会话列表中切换查看）。",
+	}
+	if err := s.store.InsertMessage(r.Context(), m); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.NotifyUser(currentUser(r).ID, "bot_changed", map[string]any{"bot_id": b.ID, "kind": "session_created"})
+	writeJSON(w, http.StatusOK, map[string]any{"message": m, "session": bs})
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
@@ -201,30 +258,26 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, files.MaxSize+1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, files.MaxUpload+1<<20)
 	f, hdr, err := r.FormFile("file")
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "图片不能超过 10MB")
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "文件不能超过 50MB")
 			return
 		}
 		writeError(w, http.StatusBadRequest, "invalid_request", "缺少 file 字段")
 		return
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, files.MaxSize+1))
+	data, err := io.ReadAll(io.LimitReader(f, files.MaxUpload+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "读取文件失败")
 		return
 	}
-	if len(data) > files.MaxSize {
-		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "图片不能超过 10MB")
-		return
-	}
-	saved, err := s.files.Save(r.Context(), currentUser(r).ID, hdr.Filename, data)
-	if errors.Is(err, files.ErrUnsupported) {
-		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media", "只支持 PNG、JPEG、WebP、GIF 图片")
+	saved, err := s.files.SaveUpload(r.Context(), currentUser(r).ID, hdr.Filename, data)
+	if errors.Is(err, files.ErrTooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "图片不能超过 10MB，其他文件不能超过 50MB")
 		return
 	}
 	if err != nil {
@@ -235,7 +288,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
-	f, err := s.store.File(r.Context(), currentUser(r).ID, r.PathValue("id"))
+	s.serveFile(w, r, currentUser(r).ID)
+}
+
+func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, userID string) {
+	f, err := s.store.File(r.Context(), userID, r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "文件不存在")
 		return

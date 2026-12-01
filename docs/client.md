@@ -5,7 +5,7 @@
 | 平台 | 运行 |
 |---|---|
 | Desktop | `./gradlew :composeApp:run` |
-| Android | `./gradlew :androidApp:installDebug`（默认连 `http://mac.tue.dev:8080`） |
+| Android | `./gradlew :androidApp:installDebug`（默认连 `http://mac.tue.dev:8081`） |
 | iOS | `cd iosApp && xcodegen generate && open Icedot.xcodeproj`，详见 `iosApp/README.md` |
 
 验证：

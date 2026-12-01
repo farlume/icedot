@@ -14,7 +14,7 @@ fun main() = application {
     val store = SessionStore(JvmKeyValueStore())
     Window(
         onCloseRequest = ::exitApplication,
-        title = "icedot",
+        title = "Ice",
         icon = remember { appIcon() },
         state = rememberWindowState(width = 430.dp, height = 860.dp),
     ) {

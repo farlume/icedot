@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"icedot.local/server/internal/ids"
+	"ice.local/server/internal/ids"
 )
 
 type Attachment struct {
@@ -19,6 +19,8 @@ type Attachment struct {
 	URL    string `json:"url"`
 	Width  int    `json:"width,omitempty"`
 	Height int    `json:"height,omitempty"`
+	// WorkspacePath is where an uploaded file was copied for the bot.
+	WorkspacePath string `json:"workspace_path,omitempty"`
 }
 
 type ToolCall struct {
@@ -38,6 +40,7 @@ const (
 type Message struct {
 	ID          string       `json:"id"`
 	BotID       string       `json:"bot_id"`
+	SessionID   string       `json:"session_id,omitempty"`
 	Role        string       `json:"role"`
 	Text        string       `json:"text"`
 	Attachments []Attachment `json:"attachments"`
@@ -52,9 +55,12 @@ type Message struct {
 	Approval *Approval `json:"approval,omitempty"`
 
 	Reasoning string `json:"-"`
+	// Views, on a tool message, are workspace images the tool showed the
+	// model (view_image). Not sent to clients.
+	Views []string `json:"-"`
 }
 
-const msgCols = `id,bot_id,role,text,reasoning,attachments,tool_calls,tool_call_id,tool_name,status,created_at,duration_ms,approval`
+const msgCols = `id,bot_id,session_id,role,text,reasoning,attachments,tool_calls,tool_call_id,tool_name,status,created_at,duration_ms,approval,views`
 
 // Approval states.
 const (
@@ -112,9 +118,9 @@ type SkillInfo struct {
 
 func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	var m Message
-	var att, calls, ts string
+	var att, calls, ts, views string
 	var approval sql.NullString
-	if err := sc.Scan(&m.ID, &m.BotID, &m.Role, &m.Text, &m.Reasoning, &att, &calls, &m.ToolCallID, &m.ToolName, &m.Status, &ts, &m.DurationMs, &approval); err != nil {
+	if err := sc.Scan(&m.ID, &m.BotID, &m.SessionID, &m.Role, &m.Text, &m.Reasoning, &att, &calls, &m.ToolCallID, &m.ToolName, &m.Status, &ts, &m.DurationMs, &approval, &views); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -122,6 +128,7 @@ func scanMessage(sc interface{ Scan(...any) error }) (*Message, error) {
 	}
 	_ = json.Unmarshal([]byte(att), &m.Attachments)
 	_ = json.Unmarshal([]byte(calls), &m.ToolCalls)
+	_ = json.Unmarshal([]byte(views), &m.Views)
 	if approval.Valid && approval.String != "" {
 		_ = json.Unmarshal([]byte(approval.String), &m.Approval)
 	}
@@ -168,8 +175,8 @@ func (s *Store) InsertMessage(ctx context.Context, m *Message) error {
 	if m.ToolCalls == nil {
 		m.ToolCalls = []ToolCall{}
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO messages(`+msgCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		m.ID, m.BotID, m.Role, m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.ToolCallID, m.ToolName, m.Status, ts, m.DurationMs, approvalJSON(m.Approval))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO messages(`+msgCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		m.ID, m.BotID, m.SessionID, m.Role, m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.ToolCallID, m.ToolName, m.Status, ts, m.DurationMs, approvalJSON(m.Approval), viewsJSON(m.Views))
 	if err != nil {
 		return err
 	}
@@ -178,12 +185,18 @@ func (s *Store) InsertMessage(ctx context.Context, m *Message) error {
 
 // UpdateMessage rewrites the mutable fields of an existing message.
 func (s *Store) UpdateMessage(ctx context.Context, m *Message) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE messages SET text=?, reasoning=?, attachments=?, tool_calls=?, status=?, duration_ms=?, approval=? WHERE id=?`,
-		m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.Status, m.DurationMs, approvalJSON(m.Approval), m.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE messages SET text=?, reasoning=?, attachments=?, tool_calls=?, status=?, duration_ms=?, approval=?, views=? WHERE id=?`,
+		m.Text, m.Reasoning, jsonText(m.Attachments), jsonText(m.ToolCalls), m.Status, m.DurationMs, approvalJSON(m.Approval), viewsJSON(m.Views), m.ID)
 	if err != nil {
 		return err
 	}
 	return s.touchBot(ctx, m)
+}
+
+// DeleteMessage removes a message that turned out to hold nothing.
+func (s *Store) DeleteMessage(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE id=?`, id)
+	return err
 }
 
 // touchBot refreshes the bot's preview and unread marker after a write.
@@ -224,8 +237,17 @@ func previewOf(m *Message) string {
 // Messages returns up to limit messages before `before` (exclusive), oldest
 // first, and whether older ones exist.
 func (s *Store) Messages(ctx context.Context, botID, before string, limit int) ([]*Message, bool, error) {
+	return s.MessagesInSession(ctx, botID, "", before, limit)
+}
+
+// MessagesInSession returns messages scoped to sessionID (or all messages of botID if sessionID is empty).
+func (s *Store) MessagesInSession(ctx context.Context, botID, sessionID, before string, limit int) ([]*Message, bool, error) {
 	q := `SELECT ` + msgCols + ` FROM messages WHERE bot_id=?`
 	args := []any{botID}
+	if sessionID != "" {
+		q += ` AND session_id=?`
+		args = append(args, sessionID)
+	}
 	if before != "" {
 		q += ` AND id < ?`
 		args = append(args, before)
@@ -259,7 +281,7 @@ func likePattern(q string) string {
 // SearchMessages finds user/assistant messages containing q. botID may be
 // empty to search all of the user's bots.
 func (s *Store) SearchMessages(ctx context.Context, userID, botID, q string) ([]*Message, error) {
-	query := `SELECT m.id,m.bot_id,m.role,m.text,m.reasoning,m.attachments,m.tool_calls,m.tool_call_id,m.tool_name,m.status,m.created_at,m.duration_ms,m.approval
+	query := `SELECT ` + prefixed("m.", msgCols) + `
 		FROM messages m JOIN bots b ON b.id=m.bot_id
 		WHERE b.user_id=? AND m.role IN ('user','assistant') AND m.text LIKE ? ESCAPE '\'`
 	args := []any{userID, likePattern(q)}
@@ -332,4 +354,30 @@ func (s *Store) PendingApprovals(ctx context.Context, userID string) ([]PendingA
 		}
 	}
 	return out, rows.Err()
+}
+
+// MessagesAround returns up to n user/assistant messages with text on each
+// side of id (and the message itself), oldest first.
+func (s *Store) MessagesAround(ctx context.Context, botID, id string, n int) ([]*Message, error) {
+	const cond = ` AND role IN ('user','assistant') AND text != ''`
+	before, err := s.queryMessages(ctx, `SELECT `+msgCols+` FROM messages WHERE bot_id=? AND id < ?`+cond+` ORDER BY id DESC LIMIT ?`, botID, id, n)
+	if err != nil {
+		return nil, err
+	}
+	rest, err := s.queryMessages(ctx, `SELECT `+msgCols+` FROM messages WHERE bot_id=? AND id >= ?`+cond+` ORDER BY id LIMIT ?`, botID, id, n+1)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*Message, 0, len(before)+len(rest))
+	for i := len(before) - 1; i >= 0; i-- {
+		out = append(out, before[i])
+	}
+	return append(out, rest...), nil
+}
+
+func viewsJSON(v []string) string {
+	if len(v) == 0 {
+		return "[]"
+	}
+	return jsonText(v)
 }

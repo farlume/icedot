@@ -17,10 +17,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"icedot.local/server/internal/store"
+	"ice.local/server/internal/store"
 )
 
+// MaxSize caps uploaded images (they are sent to the model inline).
 const MaxSize = 10 << 20
+
+// MaxUpload caps other uploaded files (documents, archives, data…).
+const MaxUpload = 50 << 20
 
 // MaxDeliverable caps files a bot hands over (videos can be large).
 const MaxDeliverable = 100 << 20
@@ -72,6 +76,63 @@ func (s *Service) Save(ctx context.Context, userID, name string, data []byte) (*
 	return f, s.write(ctx, f, ext, data)
 }
 
+// SaveUpload stores a file the user sends: images as with Save, anything
+// else as an opaque file the bot reads in its workspace. The type comes from
+// the extension (or text sniffing) and only decides how downloads are served:
+// non-images are always served as attachments.
+func (s *Service) SaveUpload(ctx context.Context, userID, name string, data []byte) (*store.File, error) {
+	if mt := http.DetectContentType(data); imageExts[mt] != "" {
+		if len(data) > MaxSize {
+			return nil, ErrTooLarge
+		}
+		return s.Save(ctx, userID, name, data)
+	}
+	if len(data) > MaxUpload {
+		return nil, ErrTooLarge
+	}
+	name = cleanName(name)
+	ext := strings.ToLower(filepath.Ext(name))
+	if !safeExt(ext) {
+		ext = ""
+	}
+	mt := "application/octet-stream"
+	if t, ok := textTypes[ext]; ok && utf8.Valid(data) {
+		mt = t
+	} else if bt, ok := binaryTypes[ext]; ok {
+		mt = bt.mime
+	} else if utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
+		mt = "text/plain"
+	}
+	f := &store.File{ID: store.NewFileID(), UserID: userID, Name: name, Mime: mt, Size: int64(len(data))}
+	if f.Name == "" {
+		f.Name = f.ID + ext
+	}
+	diskExt := ext
+	if diskExt == "" {
+		diskExt = ".bin"
+	}
+	return f, s.write(ctx, f, diskExt, data)
+}
+
+// ErrTooLarge is returned for uploads over the limits.
+var ErrTooLarge = errors.New("file too large")
+
+// safeExt allows short alphanumeric extensions on disk.
+func safeExt(ext string) bool {
+	if len(ext) < 2 || len(ext) > 11 {
+		return false
+	}
+	for _, c := range ext[1:] {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// IsImage reports whether an attachment is an image the model can see.
+func IsImage(mime string) bool { return imageExts[mime] != "" }
+
 // SaveDeliverable stores a file produced by a bot. Images are sniffed; other
 // files must be UTF-8 text or a known document type with a known extension.
 func (s *Service) SaveDeliverable(ctx context.Context, userID, name string, data []byte) (*store.File, error) {
@@ -99,6 +160,27 @@ func (s *Service) SaveDeliverable(ctx context.Context, userID, name string, data
 		mt = bt.mime
 	}
 	f := &store.File{ID: store.NewFileID(), UserID: userID, Name: name, Mime: mt, Size: int64(len(data))}
+	return f, s.write(ctx, f, ext, data)
+}
+
+// SaveFromDevice stores a file Claude Code hands over from the user's own
+// computer. It is the user's file, so any type goes; what SaveDeliverable
+// does not know is kept as an opaque download.
+func (s *Service) SaveFromDevice(ctx context.Context, userID, name string, data []byte) (*store.File, error) {
+	f, err := s.SaveDeliverable(ctx, userID, name, data)
+	if !errors.Is(err, ErrUnsupported) {
+		return f, err
+	}
+	name = cleanName(name)
+	ext := strings.ToLower(filepath.Ext(name))
+	if !safeExt(ext) {
+		ext = ".bin"
+	}
+	mt := "application/octet-stream"
+	if ext == ".apk" {
+		mt = "application/vnd.android.package-archive"
+	}
+	f = &store.File{ID: store.NewFileID(), UserID: userID, Name: name, Mime: mt, Size: int64(len(data))}
 	return f, s.write(ctx, f, ext, data)
 }
 

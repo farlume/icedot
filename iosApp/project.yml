@@ -18,12 +18,12 @@ targets:
     sources: [Sources]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.icedot.app
+        PRODUCT_BUNDLE_IDENTIFIER: dev.icedot.remote
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Icedot-Info.plist
       properties:
-        CFBundleDisplayName: icedot
+        CFBundleDisplayName: Ice
         UILaunchScreen: {}
         CADisableMinimumFrameDurationOnPhone: true
         UIUserInterfaceStyle: Light

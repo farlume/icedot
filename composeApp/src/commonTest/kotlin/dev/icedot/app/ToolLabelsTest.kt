@@ -16,6 +16,23 @@ class ToolLabelsTest {
         assertEquals("pdftotext", commandSummary("pdftotext -layout a.pdf - | head -60"))
         assertEquals("ls", commandSummary("ls"))
     }
+
+    /** A device bot's tools are Claude Code's own. */
+    @Test
+    fun claudeCodeToolsGetReadableLabels() {
+        fun label(name: String, vararg args: Pair<String, String>) = claudeCodeLabel(name) { key -> args.toMap()[key] }
+        assertEquals("运行命令" to "List files", label("Bash", "command" to "ls -la", "description" to "List files"))
+        assertEquals("运行命令" to "git", label("Bash", "command" to "cd /repo && git status"))
+        assertEquals("修改文件" to "main.go", label("Edit", "file_path" to "/Users/a/proj/main.go"))
+        assertEquals("搜索内容" to "TODO", label("Grep", "pattern" to "TODO"))
+        assertEquals("浏览网页" to "example.com", label("WebFetch", "url" to "https://example.com/a/b"))
+        assertEquals("发送文件" to "screen.png", label("mcp__ice__send_file", "path" to "/tmp/screen.png"))
+        assertEquals("发送文件" to "screen.png", label("mcp__icedot__send_file", "path" to "/tmp/screen.png"))
+        assertEquals("github" to "create_issue", label("mcp__github__create_issue"))
+        assertEquals("运行命令" to "go", label("command_execution", "command" to "go test ./..."))
+        assertEquals("修改文件" to "app.ts", label("edit", "path" to "/src/app.ts"))
+        assertEquals(null, label("amap__geocode"))
+    }
 }
 
 class TimelineTest {

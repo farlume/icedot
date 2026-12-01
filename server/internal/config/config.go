@@ -11,81 +11,38 @@ import (
 )
 
 type Config struct {
-	Addr           string        // ICEDOT_ADDR
-	DataDir        string        // ICEDOT_DATA_DIR
-	SkillsDir      string        // SKILLS_DIR: folders with SKILL.md
-	LLMBaseURL     string        // LLM_BASE_URL (OpenAI-compatible chat completions)
-	LLMAPIKey      string        // LLM_API_KEY; empty → offline fake model
-	LLMModel       string        // LLM_MODEL
-	ImageBaseURL   string        // IMAGE_BASE_URL; defaults to LLM_BASE_URL
-	ImageAPIKey    string        // IMAGE_API_KEY; defaults to LLM_API_KEY
-	ImageModel     string        // IMAGE_MODEL; empty disables generate_image
-	ImageSize      string        // IMAGE_SIZE; empty lets the provider choose
-	Registration   string        // REGISTRATION: "invite" (default; needs an invite code), "open" or "closed"
-	Search         string        // SEARCH: web_search backend, "bing" (default, no key) or "off"
-	VideoModel     string        // VIDEO_MODEL: Ark Seedance model or endpoint id; empty disables generate_video
-	VideoBaseURL   string        // VIDEO_BASE_URL; defaults to IMAGE_BASE_URL
-	VideoAPIKey    string        // VIDEO_API_KEY; defaults to IMAGE_API_KEY
-	VideoAudio     bool          // VIDEO_AUDIO: the video model can generate sound (false for Seedance 1.x)
-	ContextTokens  int           // CONTEXT_TOKENS: history budget before compaction
-	MaxSteps       int           // MAX_STEPS: model calls per user turn
-	TurnTimeout    time.Duration // TURN_TIMEOUT: wall-clock limit of one turn, e.g. "10m"
-	ShutdownGrace  time.Duration // SHUTDOWN_GRACE: how long running replies may finish on SIGTERM before they are interrupted
-	SandboxImage   string        // SANDBOX_IMAGE: Docker image for run_command; "off" disables the sandbox
-	SandboxNetwork string        // SANDBOX_NETWORK: "public" (default; internet via a proxy that blocks private addresses) or "none"
-	SandboxAllow   string        // SANDBOX_ALLOW_HOSTS: optional comma-separated domains the sandbox may reach
-	SandboxCIDRs   string        // SANDBOX_ALLOW_CIDRS: extra ranges treated as public, e.g. 198.18.0.0/15 behind fake-IP DNS
-	PublicURL      string        // PUBLIC_URL: how browsers reach this server, e.g. https://icedot.example.com (OAuth callbacks)
-	GitHubClientID string        // GITHUB_CLIENT_ID: GitHub App (or OAuth App) for the github connected app
-	GitHubSecret   string        // GITHUB_CLIENT_SECRET
-	GitHubAppSlug  string        // GITHUB_APP_SLUG: optional; sends users on to install the app on their repos
-	FigmaClientID  string        // FIGMA_CLIENT_ID: Figma OAuth app for the figma connected app
-	FigmaSecret    string        // FIGMA_CLIENT_SECRET
-	SandboxRuntime string        // SANDBOX_RUNTIME: optional Docker runtime for sandbox commands, e.g. "runsc" (gVisor)
-	JobTimeout     time.Duration // JOB_TIMEOUT: longest a background job may run, default 72h
+	Addr              string        // ICE_ADDR (fallback ICEDOT_ADDR), default :8081
+	DataDir           string        // ICE_DATA_DIR (fallback ICEDOT_DATA_DIR), default ./data
+	BinDir            string        // ICE_BIN_DIR: directory holding cross-compiled ice-{os}-{arch} binaries for /downloads/
+	Registration      string        // REGISTRATION: "open" (default for self-host), "invite", or "closed"
+	DeviceTurnTimeout time.Duration // DEVICE_TURN_TIMEOUT: wall-clock limit of one turn, default 1h
+	SetupTimeout      time.Duration // SETUP_TIMEOUT: wall-clock limit of agent setup/init script, default 15m
+	ShutdownGrace     time.Duration // SHUTDOWN_GRACE: how long running replies may finish on SIGTERM
+	PublicURL         string        // PUBLIC_URL: public URL for install.sh and GitHub OAuth callbacks
+	GitHubClientID    string        // GITHUB_CLIENT_ID: optional GitHub App / OAuth App
+	GitHubSecret      string        // GITHUB_CLIENT_SECRET
+	GitHubAppSlug     string        // GITHUB_APP_SLUG
 
-	BackupDir        string        // BACKUP_DIR: where snapshots go; default <data>/backups (better: another disk)
-	BackupInterval   time.Duration // BACKUP_INTERVAL: time between snapshots, default 24h; "off" disables
-	BackupKeep       int           // BACKUP_KEEP: snapshots kept, default 7
-	BackupWorkspaces bool          // BACKUP_WORKSPACES: also back up the bots' workspaces
-
-	DailyTokens int // DAILY_TOKEN_LIMIT: model tokens per user per day (cache hits not counted); 0 = no limit
-	DailyImages int // DAILY_IMAGE_LIMIT: generated images per user per day; 0 = no limit
-	DailyVideos int // DAILY_VIDEO_LIMIT: generated videos per user per day; 0 = no limit
+	BackupDir      string        // BACKUP_DIR: where snapshots go; default <data>/backups
+	BackupInterval time.Duration // BACKUP_INTERVAL: default 24h; "off" disables
+	BackupKeep     int           // BACKUP_KEEP: snapshots kept, default 7
 }
 
 func FromEnv() Config {
 	LoadDotEnv(".env")
 	c := Config{
-		Addr:           env("ICEDOT_ADDR", ":8080"),
-		DataDir:        env("ICEDOT_DATA_DIR", "./data"),
-		SkillsDir:      env("SKILLS_DIR", "./skills"),
-		LLMBaseURL:     env("LLM_BASE_URL", "https://api.deepseek.com"),
-		LLMAPIKey:      os.Getenv("LLM_API_KEY"),
-		LLMModel:       env("LLM_MODEL", "deepseek-flash"),
-		ImageModel:     os.Getenv("IMAGE_MODEL"),
-		ImageSize:      os.Getenv("IMAGE_SIZE"),
-		VideoModel:     os.Getenv("VIDEO_MODEL"),
-		VideoAudio:     env("VIDEO_AUDIO", "true") != "false",
-		Search:         env("SEARCH", "bing"),
-		Registration:   env("REGISTRATION", "invite"),
-		ContextTokens:  envInt("CONTEXT_TOKENS", 128000),
-		MaxSteps:       envInt("MAX_STEPS", 40),
-		TurnTimeout:    envDuration("TURN_TIMEOUT", 20*time.Minute),
-		ShutdownGrace:  envDuration("SHUTDOWN_GRACE", 2*time.Minute),
-		SandboxImage:   env("SANDBOX_IMAGE", "icedot-sandbox:3"),
-		SandboxNetwork: sandboxNetwork(os.Getenv("SANDBOX_NETWORK")),
-		SandboxAllow:   os.Getenv("SANDBOX_ALLOW_HOSTS"),
-		SandboxCIDRs:   os.Getenv("SANDBOX_ALLOW_CIDRS"),
-		PublicURL:      strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
-		GitHubClientID: os.Getenv("GITHUB_CLIENT_ID"),
-		GitHubSecret:   os.Getenv("GITHUB_CLIENT_SECRET"),
-		GitHubAppSlug:  os.Getenv("GITHUB_APP_SLUG"),
-		FigmaClientID:  os.Getenv("FIGMA_CLIENT_ID"),
-		FigmaSecret:    os.Getenv("FIGMA_CLIENT_SECRET"),
+		Addr:              envAny(":8081", "ICE_ADDR", "ICEDOT_ADDR"),
+		DataDir:           envAny("./data", "ICE_DATA_DIR", "ICEDOT_DATA_DIR"),
+		BinDir:            env("ICE_BIN_DIR", "./dist"),
+		Registration:      env("REGISTRATION", "open"),
+		DeviceTurnTimeout: envDuration("DEVICE_TURN_TIMEOUT", time.Hour),
+		SetupTimeout:      envDuration("SETUP_TIMEOUT", 15*time.Minute),
+		ShutdownGrace:     envDuration("SHUTDOWN_GRACE", 2*time.Minute),
+		PublicURL:         strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
+		GitHubClientID:    os.Getenv("GITHUB_CLIENT_ID"),
+		GitHubSecret:      os.Getenv("GITHUB_CLIENT_SECRET"),
+		GitHubAppSlug:     os.Getenv("GITHUB_APP_SLUG"),
 	}
-	c.SandboxRuntime = strings.TrimSpace(os.Getenv("SANDBOX_RUNTIME"))
-	c.JobTimeout = envDuration("JOB_TIMEOUT", 72*time.Hour)
 	c.BackupDir = env("BACKUP_DIR", strings.TrimRight(c.DataDir, "/")+"/backups")
 	c.BackupInterval = envDuration("BACKUP_INTERVAL", 24*time.Hour)
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("BACKUP_INTERVAL"))) {
@@ -93,14 +50,6 @@ func FromEnv() Config {
 		c.BackupInterval = 0
 	}
 	c.BackupKeep = envInt("BACKUP_KEEP", 7)
-	c.BackupWorkspaces = env("BACKUP_WORKSPACES", "false") == "true"
-	c.DailyTokens = envInt("DAILY_TOKEN_LIMIT", 0)
-	c.DailyImages = envInt("DAILY_IMAGE_LIMIT", 0)
-	c.DailyVideos = envInt("DAILY_VIDEO_LIMIT", 0)
-	c.ImageBaseURL = env("IMAGE_BASE_URL", c.LLMBaseURL)
-	c.ImageAPIKey = env("IMAGE_API_KEY", c.LLMAPIKey)
-	c.VideoBaseURL = env("VIDEO_BASE_URL", c.ImageBaseURL)
-	c.VideoAPIKey = env("VIDEO_API_KEY", c.ImageAPIKey)
 	return c
 }
 
@@ -137,6 +86,15 @@ func env(k, def string) string {
 	return def
 }
 
+func envAny(def string, keys ...string) string {
+	for _, k := range keys {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return def
+}
+
 func envInt(k string, def int) int {
 	if v, err := strconv.Atoi(os.Getenv(k)); err == nil && v > 0 {
 		return v
@@ -149,12 +107,4 @@ func envDuration(k string, def time.Duration) time.Duration {
 		return d
 	}
 	return def
-}
-
-func sandboxNetwork(v string) string {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "0", "false", "off", "none", "no":
-		return "none"
-	}
-	return "public"
 }

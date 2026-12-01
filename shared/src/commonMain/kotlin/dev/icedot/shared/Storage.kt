@@ -18,8 +18,14 @@ class SessionStore(private val store: KeyValueStore) {
         get() = store.get(KEY_TOKEN)
         set(value) = store.set(KEY_TOKEN, value)
 
+    /** 主题模式：system / light / dark */
+    var themeMode: String
+        get() = store.get(KEY_THEME) ?: "system"
+        set(value) = store.set(KEY_THEME, value)
+
     private companion object {
         const val KEY_SERVER = "server_url"
         const val KEY_TOKEN = "token"
+        const val KEY_THEME = "theme_mode"
     }
 }

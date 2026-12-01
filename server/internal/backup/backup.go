@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"icedot.local/server/internal/store"
+	"ice.local/server/internal/store"
 )
 
 type Config struct {
@@ -85,16 +85,13 @@ func Run(ctx context.Context, st *store.Store, cfg Config) (string, error) {
 		os.RemoveAll(tmp)
 		return "", err
 	}
-	if err := st.BackupTo(ctx, filepath.Join(tmp, "icedot.db")); err != nil {
+	if err := st.BackupTo(ctx, filepath.Join(tmp, "ice.db")); err != nil {
 		return fail(fmt.Errorf("database: %w", err))
 	}
 	if err := copyFile(filepath.Join(cfg.DataDir, "secret.key"), filepath.Join(tmp, "secret.key")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fail(fmt.Errorf("secret.key: %w", err))
 	}
-	dirs := []string{"files", "skills"}
-	if cfg.Workspaces {
-		dirs = append(dirs, "workspaces")
-	}
+	dirs := []string{"files"}
 	for _, d := range dirs {
 		var link string
 		if prev != "" {

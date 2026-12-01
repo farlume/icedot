@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"icedot.local/server/internal/store"
+	"ice.local/server/internal/store"
 )
 
 var reUsername = regexp.MustCompile(`^[a-zA-Z0-9_.-]{3,32}$`)
@@ -170,7 +170,19 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, currentUser(r))
+	u := currentUser(r)
+	if d := currentAuthDevice(r); d != nil {
+		d.Online = s.hub() != nil && s.hub().Online(d.ID)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":           u.ID,
+			"username":     u.Username,
+			"display_name": u.DisplayName,
+			"created_at":   u.CreatedAt,
+			"device":       d,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, u)
 }
 
 // loginThrottle blocks a username after repeated failures (brute-force guard).
@@ -203,9 +215,13 @@ func (t *loginThrottle) recent(key string) []time.Time {
 }
 
 func (t *loginThrottle) allow(key string) bool {
+	return t.allowN(key, throttleMax)
+}
+
+func (t *loginThrottle) allowN(key string, limit int) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return len(t.recent(key)) < throttleMax
+	return len(t.recent(key)) < limit
 }
 
 func (t *loginThrottle) fail(key string) {

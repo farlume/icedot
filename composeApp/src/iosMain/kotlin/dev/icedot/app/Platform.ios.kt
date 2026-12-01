@@ -22,6 +22,10 @@ import platform.UIKit.UIApplication
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
 import platform.UIKit.UIViewController
+import platform.Foundation.NSURL
+import platform.UIKit.UIDocumentPickerDelegateProtocol
+import platform.UIKit.UIDocumentPickerViewController
+import platform.UniformTypeIdentifiers.UTTypeItem
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
@@ -127,4 +131,47 @@ private class PreviewItem(private val url: platform.Foundation.NSURL, private va
 private class PreviewSource(private val item: PreviewItem) : platform.darwin.NSObject(), QLPreviewControllerDataSourceProtocol {
     override fun numberOfPreviewItemsInPreviewController(controller: QLPreviewController): Long = 1
     override fun previewController(controller: QLPreviewController, previewItemAtIndex: Long): QLPreviewItemProtocol = item
+}
+
+private class DocumentDelegate(
+    private val onPicked: (PickedImage) -> Unit,
+    private val onError: (String) -> Unit,
+) : NSObject(), UIDocumentPickerDelegateProtocol {
+    @OptIn(kotlinx.cinterop.BetaInteropApi::class)
+    override fun documentPicker(controller: UIDocumentPickerViewController, didPickDocumentsAtURLs: List<*>) {
+        val url = didPickDocumentsAtURLs.firstOrNull() as? NSURL ?: return
+        val scoped = url.startAccessingSecurityScopedResource()
+        try {
+            val data = NSData.create(contentsOfURL = url)
+            when {
+                data == null -> onError("读取文件失败")
+                data.length.toLong() > MaxUploadBytes -> onError("文件不能超过 50MB")
+                else -> onPicked(PickedImage(data.toByteArray(), url.lastPathComponent ?: "file", "application/octet-stream"))
+            }
+        } finally {
+            if (scoped) url.stopAccessingSecurityScopedResource()
+        }
+    }
+}
+
+@Composable
+actual fun rememberFilePicker(onPicked: (PickedImage) -> Unit, onError: (String) -> Unit): () -> Unit {
+    val picked = rememberUpdatedState(onPicked)
+    val failed = rememberUpdatedState(onError)
+    // The picker holds its delegate weakly.
+    val delegate = remember { DocumentDelegate({ picked.value(it) }, { failed.value(it) }) }
+    return remember {
+        {
+            val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeItem), asCopy = true)
+            picker.delegate = delegate
+            topViewController()?.presentViewController(picker, animated = true, completion = null)
+        }
+    }
+}
+
+@Composable
+actual fun rememberCopyToClipboard(): (String) -> Unit = remember {
+    { text ->
+        platform.UIKit.UIPasteboard.generalPasteboard.string = text
+    }
 }

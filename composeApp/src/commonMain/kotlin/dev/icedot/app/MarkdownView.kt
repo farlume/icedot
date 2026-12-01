@@ -1,6 +1,7 @@
 package dev.icedot.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,14 +13,24 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -39,9 +50,7 @@ import androidx.compose.ui.unit.sp
 import dev.icedot.shared.Markdown
 import dev.icedot.shared.MdBlock
 import dev.icedot.shared.MdInline
-
-private val CodeBackground = Color(0x0F000000)
-private val InlineCodeBackground = Color(0x14000000)
+import kotlinx.coroutines.delay
 
 /** Renders Markdown from a bot reply as Compose blocks. */
 @Composable
@@ -54,16 +63,18 @@ fun MarkdownView(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun MarkdownBlock(block: MdBlock) {
+    val accent = Palette.Accent
+    val inlineCodeBg = Palette.InlineCodeBg
     when (block) {
         is MdBlock.Heading -> Text(
-            inlineText(block.content),
+            inlineText(block.content, accent, inlineCodeBg),
             fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; else -> 17.sp },
             lineHeight = when (block.level) { 1 -> 29.sp; 2 -> 27.sp; else -> 25.sp },
             fontWeight = if (block.level <= 2) FontWeight.Bold else FontWeight.SemiBold,
             color = Palette.Ink,
             modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 2.dp),
         )
-        is MdBlock.Paragraph -> BodyText(inlineText(block.content))
+        is MdBlock.Paragraph -> BodyText(inlineText(block.content, accent, inlineCodeBg))
         is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             block.items.forEach { item ->
                 Row(Modifier.padding(start = (item.depth * 18).dp)) {
@@ -72,33 +83,83 @@ private fun MarkdownBlock(block: MdBlock) {
                         fontSize = 17.sp, lineHeight = 26.sp, color = Palette.Muted,
                         modifier = Modifier.widthIn(min = 18.dp).padding(end = 6.dp),
                     )
-                    BodyText(inlineText(item.content), Modifier.weight(1f))
+                    BodyText(inlineText(item.content, accent, inlineCodeBg), Modifier.weight(1f))
                 }
             }
         }
-        is MdBlock.Code -> Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CodeBackground),
-        ) {
-            if (block.language.isNotBlank()) {
-                Text(block.language, fontSize = 12.sp, color = Palette.Muted, modifier = Modifier.padding(start = 12.dp, top = 8.dp))
-            }
-            Text(
-                block.code,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 14.sp,
-                lineHeight = 21.sp,
-                color = Palette.Ink,
-                softWrap = false,
-                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-            )
-        }
+        is MdBlock.Code -> CodeBlockView(block)
         is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Palette.Faint))
             Spacer(Modifier.width(10.dp))
-            BodyText(inlineText(block.content), color = Palette.Muted)
+            BodyText(inlineText(block.content, accent, inlineCodeBg), color = Palette.Muted)
         }
         is MdBlock.Table -> TableView(block)
         MdBlock.Rule -> HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Palette.Faint)
+    }
+}
+
+@Composable
+private fun CodeBlockView(block: MdBlock.Code) {
+    val copyToClipboard = rememberCopyToClipboard()
+    var copied by remember(block.code) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600)
+            copied = false
+        }
+    }
+
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.CodeBg),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Palette.CodeHeader)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                block.language.ifBlank { "code" },
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = Palette.Muted,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        copyToClipboard(block.code)
+                        copied = true
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = "复制代码",
+                    tint = if (copied) Palette.Success else Palette.Muted,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (copied) "已复制" else "复制",
+                    fontSize = 11.sp,
+                    color = if (copied) Palette.Success else Palette.Muted,
+                )
+            }
+        }
+        Text(
+            block.code,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 14.sp,
+            lineHeight = 21.sp,
+            color = Palette.Ink,
+            softWrap = false,
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
+        )
     }
 }
 
@@ -131,10 +192,12 @@ private fun TableView(t: MdBlock.Table) {
 
 @Composable
 private fun TableRow(cells: List<List<MdInline>>, widths: List<androidx.compose.ui.unit.Dp>, header: Boolean) {
+    val accent = Palette.Accent
+    val inlineCodeBg = Palette.InlineCodeBg
     Row(if (header) Modifier.background(Palette.Chip) else Modifier) {
         widths.forEachIndexed { i, w ->
             Text(
-                inlineText(cells.getOrElse(i) { emptyList() }),
+                inlineText(cells.getOrElse(i) { emptyList() }, accent, inlineCodeBg),
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
                 fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
@@ -158,26 +221,34 @@ private fun plainOne(i: MdInline): String = when (i) {
 
 private fun visualLength(s: String): Int = s.sumOf { if (it.code >= 0x2E80) 2.toInt() else 1.toInt() }
 
-fun inlineText(content: List<MdInline>): AnnotatedString = buildAnnotatedString { appendInlines(content) }
+fun inlineText(
+    content: List<MdInline>,
+    accent: Color = LightIceColors.accent,
+    inlineCodeBg: Color = LightIceColors.inlineCodeBg,
+): AnnotatedString = buildAnnotatedString { appendInlines(content, accent, inlineCodeBg) }
 
-private fun AnnotatedString.Builder.appendInlines(content: List<MdInline>) {
+private fun AnnotatedString.Builder.appendInlines(
+    content: List<MdInline>,
+    accent: Color,
+    inlineCodeBg: Color,
+) {
     content.forEach { node ->
         when (node) {
             is MdInline.Text -> append(node.text)
-            is MdInline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInlines(node.children) }
-            is MdInline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInlines(node.children) }
-            is MdInline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { appendInlines(node.children) }
-            is MdInline.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = InlineCodeBackground, fontSize = 15.sp)) {
+            is MdInline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendInlines(node.children, accent, inlineCodeBg) }
+            is MdInline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendInlines(node.children, accent, inlineCodeBg) }
+            is MdInline.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { appendInlines(node.children, accent, inlineCodeBg) }
+            is MdInline.Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = inlineCodeBg, fontSize = 15.sp)) {
                 append(node.code)
             }
             is MdInline.Link -> {
                 val safe = node.url.startsWith("http://") || node.url.startsWith("https://") || node.url.startsWith("mailto:")
                 if (safe) {
-                    withLink(LinkAnnotation.Url(node.url, TextLinkStyles(SpanStyle(color = Palette.Accent, textDecoration = TextDecoration.Underline)))) {
-                        appendInlines(node.children)
+                    withLink(LinkAnnotation.Url(node.url, TextLinkStyles(SpanStyle(color = accent, textDecoration = TextDecoration.Underline)))) {
+                        appendInlines(node.children, accent, inlineCodeBg)
                     }
                 } else {
-                    appendInlines(node.children)
+                    appendInlines(node.children, accent, inlineCodeBg)
                 }
             }
         }

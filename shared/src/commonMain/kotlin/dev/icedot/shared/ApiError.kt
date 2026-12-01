@@ -20,6 +20,16 @@ object ErrorCode {
     const val INVALID_INVITE = "invalid_invite"
     const val REGISTRATION_CLOSED = "registration_closed"
     const val QUOTA_EXCEEDED = "quota_exceeded"
+    const val DEVICE_REQUIRED = "device_required"
+    const val INVALID_DEVICE = "invalid_device"
+    const val DEVICE_OFFLINE = "device_offline"
+    const val CLI_DISABLED = "cli_disabled"
+    const val GITHUB_NOT_CONNECTED = "github_not_connected"
+    const val GITHUB_AUTH_FAILED = "github_auth_failed"
+    const val OAUTH_UNCONFIGURED = "oauth_unconfigured"
+    const val SETUP_BUSY = "setup_busy"
+    const val SETUP_FAILED = "setup_failed"
+    const val INVALID_PAIRING = "invalid_pairing"
     /** 客户端本地：网络不可达等。 */
     const val NETWORK = "network"
 }
@@ -61,16 +71,27 @@ fun ApiException.userMessage(): String = when (code) {
     ErrorCode.INVALID_CREDENTIALS -> "用户名或密码错误"
     ErrorCode.USERNAME_TAKEN -> "用户名已被占用"
     ErrorCode.UNAUTHORIZED -> "登录已失效，请重新登录"
-    ErrorCode.DEFAULT_BOT -> "默认 Bot 不能删除"
-    ErrorCode.BOT_BUSY -> "它还在回复上一条消息"
-    ErrorCode.TOO_LARGE -> "文件太大（上限 10MB）"
-    ErrorCode.UNSUPPORTED_MEDIA -> "只支持 PNG、JPEG、WebP、GIF 图片"
+    ErrorCode.DEFAULT_BOT -> "默认智能体不能删除"
+    ErrorCode.BOT_BUSY -> "智能体正在回复上一条消息"
+    ErrorCode.UNSUPPORTED_MEDIA -> "不支持的文件格式"
     ErrorCode.NOT_FOUND -> "内容不存在"
     ErrorCode.NETWORK -> "无法连接服务器"
     ErrorCode.TOO_MANY_ATTEMPTS -> "尝试次数过多，请稍后再试"
     ErrorCode.INVITE_REQUIRED -> "需要邀请码才能注册"
     ErrorCode.INVALID_INVITE -> "邀请码无效、已用完或已过期"
     ErrorCode.REGISTRATION_CLOSED -> "这台服务器暂不开放注册"
-    ErrorCode.INVALID_REQUEST, ErrorCode.QUOTA_EXCEEDED -> message
+    ErrorCode.DEVICE_REQUIRED,
+    ErrorCode.INVALID_DEVICE,
+    ErrorCode.DEVICE_OFFLINE,
+    ErrorCode.CLI_DISABLED,
+    ErrorCode.GITHUB_NOT_CONNECTED,
+    ErrorCode.GITHUB_AUTH_FAILED,
+    ErrorCode.OAUTH_UNCONFIGURED,
+    ErrorCode.SETUP_BUSY,
+    ErrorCode.SETUP_FAILED,
+    ErrorCode.INVALID_PAIRING,
+    ErrorCode.INVALID_REQUEST,
+    ErrorCode.QUOTA_EXCEEDED,
+    ErrorCode.TOO_LARGE -> message
     else -> "出错了：$message"
 }

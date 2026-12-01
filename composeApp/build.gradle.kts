@@ -57,7 +57,7 @@ compose.desktop {
         mainClass = "dev.icedot.app.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
-            packageName = "icedot"
+            packageName = "Ice"
             packageVersion = "1.0.0"
             macOS { iconFile.set(project.file("icons/icedot.icns")) }
         }

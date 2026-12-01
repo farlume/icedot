@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"icedot.local/server/internal/ids"
+	"ice.local/server/internal/ids"
 )
 
 type User struct {
@@ -20,19 +20,12 @@ type User struct {
 	PasswordHash string    `json:"-"`
 }
 
-// DefaultBot is created for every new account.
-var DefaultBot = BotInput{Name: "Ice", Shape: "round", Color: "#111111"}
-
-// CreateUser inserts the user and their default bot atomically.
-// Returns ErrConflict when the username is taken.
+// CreateUser inserts the user. Returns ErrConflict when the username is taken.
 func (s *Store) CreateUser(ctx context.Context, username, displayName, passwordHash string) (*User, error) {
 	return s.CreateUserWithInvite(ctx, username, displayName, passwordHash, "")
 }
 
-// CreateUserWithInvite is CreateUser that also spends one use of an invite
-// code (when invite is not empty), in the same transaction: a taken username
-// does not burn the code. Returns ErrInvalidInvite for an unknown, used-up,
-// expired or revoked code.
+// CreateUserWithInvite creates a user and optionally spends one use of an invite code.
 func (s *Store) CreateUserWithInvite(ctx context.Context, username, displayName, passwordHash, invite string) (*User, error) {
 	u := &User{ID: ids.New("u"), Username: username, DisplayName: displayName, PasswordHash: passwordHash}
 	ts := now()
@@ -58,9 +51,6 @@ func (s *Store) CreateUserWithInvite(ctx context.Context, username, displayName,
 		if err := useInvite(ctx, tx, invite); err != nil {
 			return nil, err
 		}
-	}
-	if _, err := insertBot(ctx, tx, u.ID, DefaultBot, true); err != nil {
-		return nil, err
 	}
 	return u, tx.Commit()
 }

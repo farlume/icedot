@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
-	"icedot.local/server/internal/ids"
+	"ice.local/server/internal/ids"
 )
 
 type File struct {
@@ -41,4 +42,41 @@ func (s *Store) File(ctx context.Context, userID, id string) (*File, error) {
 		return nil, ErrNotFound
 	}
 	return &f, err
+}
+
+// CleanupOrphanedFiles deletes file rows older than olderThan that are no longer
+// referenced by any message attachment, returning their disk paths for removal.
+func (s *Store) CleanupOrphanedFiles(ctx context.Context, olderThan time.Duration) ([]string, error) {
+	cutoff := time.Now().UTC().Add(-olderThan).Format(time.RFC3339Nano)
+	rows, err := s.db.QueryContext(ctx, `SELECT f.id, f.path FROM files f
+		WHERE f.created_at < ?
+		  AND NOT EXISTS (
+			SELECT 1 FROM messages m
+			WHERE m.attachments != '[]' AND instr(m.attachments, f.id) > 0
+		  )
+		LIMIT 200`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	type pair struct{ id, path string }
+	var doomed []pair
+	for rows.Next() {
+		var p pair
+		if err := rows.Scan(&p.id, &p.path); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		doomed = append(doomed, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range doomed {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM files WHERE id=?`, p.id); err == nil {
+			paths = append(paths, p.path)
+		}
+	}
+	return paths, nil
 }

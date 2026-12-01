@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Schedule
@@ -249,8 +252,6 @@ fun StepsTimeline(app: AppController, chat: ChatController, item: ChatItem.Steps
             }
         }
     }
-    // Requests waiting for the user stay visible even when the timeline is collapsed.
-    item.messages.mapNotNull { it.approval }.forEach { ApprovalCard(chat, it) }
     // Files that ended up attached to a step message (e.g. a turn cut short).
     val files = item.messages.flatMap { it.attachments }
     if (files.isNotEmpty()) AttachmentsView(app, files)
@@ -297,21 +298,127 @@ private fun ToolRow(app: AppController, chat: ChatController, step: Step.Tool, s
                 }
             }
             if (open && result != null) {
-                SelectionContainer {
+                ToolOutputBox(result.text, onCopied = { app.toast = "已复制工具输出" })
+            }
+        }
+    }
+}
+
+/**
+ * 渲染展开的工具输出：自动识别 diff（+/-/@@ 绿红高亮），并附带一键复制按钮。
+ */
+@Composable
+private fun ToolOutputBox(rawText: String, onCopied: () -> Unit) {
+    val copyToClipboard = rememberCopyToClipboard()
+    var copied by remember(rawText) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    val display = remember(rawText) { rawText.take(4000).ifBlank { "（无输出）" } }
+    val lines = remember(display) { display.lines() }
+    val looksLikeDiff = remember(lines) {
+        val diffMarks = lines.count { line ->
+            line.startsWith("@@") || line.startsWith("diff --git ") || line.startsWith("+++ ") || line.startsWith("--- ") ||
+                (line.startsWith("+") && !line.startsWith("+++")) ||
+                (line.startsWith("-") && !line.startsWith("---"))
+        }
+        diffMarks >= 2 && lines.any { it.startsWith("+") || it.startsWith("-") }
+    }
+
+    Column(
+        Modifier
+            .padding(top = 6.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Palette.Sheet),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Palette.CodeHeader)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (looksLikeDiff) "diff 输出" else "工具输出",
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = Palette.Muted,
+                modifier = Modifier.weight(1f),
+            )
+            if (rawText.isNotBlank()) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            copyToClipboard(rawText)
+                            copied = true
+                            onCopied()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = "复制输出",
+                        tint = if (copied) Palette.Success else Palette.Muted,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        result.text.take(2000).ifBlank { "（无输出）" },
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = Palette.Muted,
-                        modifier = Modifier
-                            .padding(top = 6.dp)
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Palette.Sheet)
-                            .padding(10.dp),
+                        if (copied) "已复制" else "复制",
+                        fontSize = 11.sp,
+                        color = if (copied) Palette.Success else Palette.Muted,
                     )
                 }
+            }
+        }
+        SelectionContainer {
+            if (looksLikeDiff) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                ) {
+                    lines.forEach { line ->
+                        val (bg, fg) = when {
+                            line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git ") ->
+                                Color.Transparent to Palette.Muted
+                            line.startsWith("@@") ->
+                                Palette.Accent.copy(alpha = 0.08f) to Palette.DiffHunkFg
+                            line.startsWith("+") ->
+                                Palette.DiffAddBg to Palette.DiffAddFg
+                            line.startsWith("-") ->
+                                Palette.DiffDelBg to Palette.DiffDelFg
+                            else -> Color.Transparent to Palette.Ink
+                        }
+                        Text(
+                            line.ifEmpty { " " },
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = fg,
+                            softWrap = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(bg)
+                                .padding(horizontal = 10.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    display,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = Palette.Muted,
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                )
             }
         }
     }
@@ -326,20 +433,19 @@ private fun TimelineRow(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val railColor = Palette.Border
     Row(modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Box(Modifier.width(18.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.width(1.5.dp).height(7.dp).background(if (first) Color.Transparent else RailColor))
+                Box(Modifier.width(1.5.dp).height(7.dp).background(if (first) Color.Transparent else railColor))
                 Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { marker() }
-                Box(Modifier.width(1.5.dp).weight(1f).background(if (last) Color.Transparent else RailColor))
+                Box(Modifier.width(1.5.dp).weight(1f).background(if (last) Color.Transparent else railColor))
             }
         }
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f).padding(vertical = 7.dp)) { content() }
     }
 }
-
-private val RailColor = Color(0xFFE3E3E6)
 
 @Composable
 private fun Spinner() = CircularProgressIndicator(Modifier.size(13.dp), color = Palette.Ink, strokeWidth = 1.6.dp)
