@@ -364,6 +364,22 @@ class IcedotApi(
             }
         }.url
 
+    // ---- Long-Term Memories ----
+
+    suspend fun memories(botId: String): List<BotMemory> =
+        call(BotMemoriesResponse.serializer()) { http.get(url("/api/bots/$botId/memories")) { auth() } }.memories
+
+    suspend fun addMemory(botId: String, content: String): BotMemory =
+        call(BotMemory.serializer()) {
+            http.post(url("/api/bots/$botId/memories")) {
+                auth()
+                jsonBody(AddMemoryRequest.serializer(), AddMemoryRequest(content))
+            }
+        }
+
+    suspend fun deleteMemory(botId: String, memoryId: String) =
+        callUnit { http.delete(url("/api/bots/$botId/memories/$memoryId")) { auth() } }
+
     suspend fun markRead(botId: String) = callUnit { http.post(url("/api/bots/$botId/read")) { auth() } }
 
     suspend fun searchInBot(botId: String, q: String): List<Message> = call(MessagesResponse.serializer()) {

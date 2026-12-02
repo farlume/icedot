@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -181,6 +182,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
     var confirmDelete by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var showTasks by remember { mutableStateOf(false) }
+    var showMemories by remember { mutableStateOf(false) }
     var showQuickSwitcher by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
     var highlight by remember(screen.botId) { mutableStateOf<String?>(null) }
@@ -671,6 +673,11 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
                             onClick = { menu = false; app.open(Screen.AgentEditor(botId = b.id)) },
                         )
                         DropdownMenuItem(
+                            { Text("长期记忆") },
+                            leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
+                            onClick = { menu = false; showMemories = true },
+                        )
+                        DropdownMenuItem(
                             { Text("新建会话话题") },
                             leadingIcon = { Icon(Icons.Outlined.Add, null) },
                             onClick = { menu = false; chat.createSession() },
@@ -725,6 +732,9 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
     }
     if (showTasks) {
         TasksSheet(app, screen.botId) { showTasks = false }
+    }
+    if (showMemories) {
+        MemoriesSheet(app, screen.botId, bot?.name ?: "助理") { showMemories = false }
     }
     if (confirmDelete && b != null) {
         AlertDialog(

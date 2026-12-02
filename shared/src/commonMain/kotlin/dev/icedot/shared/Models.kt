@@ -320,6 +320,20 @@ internal data class DeleteSessionResponse(
 @Serializable
 internal data class BotEnvResponse(val env: Map<String, String> = emptyMap())
 
+@Serializable
+data class BotMemory(
+    val id: String,
+    @SerialName("bot_id") val botId: String = "",
+    val content: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+internal data class BotMemoriesResponse(val memories: List<BotMemory> = emptyList())
+
+@Serializable
+internal data class AddMemoryRequest(val content: String)
+
 // ---- Messages & Attachments ----
 
 @Serializable

@@ -37,10 +37,21 @@ const deviceSystemPrompt = `你正在通过 Ice 被远程使用：用户在手�
 - 用户随消息发来的文件已经保存在这台电脑上，路径写在消息里，直接读取。
 - 某个操作因为权限被拒绝时，告诉用户是哪条命令或哪个文件被拒绝，不要换着花样重试。`
 
-func deviceSystem(bot *store.Bot) string {
+func deviceSystem(bot *store.Bot, memories []*store.Memory) string {
 	s := fmt.Sprintf(deviceSystemPrompt, bot.Name, device.SendFileTool)
 	if in := strings.TrimSpace(bot.Instructions); in != "" {
 		s += "\n\n# 用户给你的设定\n" + in
+	}
+	if len(memories) > 0 {
+		var lines []string
+		for _, m := range memories {
+			if c := strings.TrimSpace(m.Content); c != "" {
+				lines = append(lines, "- "+c)
+			}
+		}
+		if len(lines) > 0 {
+			s += "\n\n# 长期记忆（跨会话持久有效）\n" + strings.Join(lines, "\n")
+		}
 	}
 	return s
 }
@@ -207,6 +218,7 @@ func (r *Runner) deviceTurn(ctx context.Context, t *turn, userID string, bot *st
 	if len(fresh.Connectors) > 0 && r.opts.MCPServers != nil {
 		mcpServers = r.opts.MCPServers(ctx, userID, fresh.Connectors)
 	}
+	memories, _ := r.store.Memories(ctx, bot.ID)
 
 	prompt, refs := devicePrompt(pending)
 	req := device.TurnRequest{
@@ -218,7 +230,7 @@ func (r *Runner) deviceTurn(ctx context.Context, t *turn, userID string, bot *st
 		Prompt:         prompt,
 		Dir:            fresh.DeviceDir,
 		SessionID:      providerSession,
-		System:         deviceSystem(fresh),
+		System:         deviceSystem(fresh, memories),
 		Env:            envVars,
 		Files:          refs,
 		MCPServers:     mcpServers,

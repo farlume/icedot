@@ -81,6 +81,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/bots/{id}", s.auth(s.deleteBot))
 	mux.HandleFunc("GET /api/bots/{id}/env", s.auth(s.getBotEnv))
 	mux.HandleFunc("GET /api/bots/{id}/git-status", s.auth(s.botGitStatus))
+	mux.HandleFunc("GET /api/bots/{id}/memories", s.auth(s.listMemories))
+	mux.HandleFunc("POST /api/bots/{id}/memories", s.auth(s.addMemory))
+	mux.HandleFunc("DELETE /api/bots/{id}/memories/{mid}", s.auth(s.deleteMemory))
 	mux.HandleFunc("POST /api/bots/{id}/setup", s.auth(s.runBotSetup))
 	mux.HandleFunc("GET /api/bots/{id}/setup/stream", s.auth(s.streamBotSetup))
 
