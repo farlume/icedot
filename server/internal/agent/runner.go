@@ -40,6 +40,8 @@ type Options struct {
 	Secret            *secret.Box
 	// GitHubToken returns a decrypted GitHub access token for userID if connected.
 	GitHubToken func(ctx context.Context, userID string) string
+	// MCPServers resolves enabled remote MCP connector configs for a bot turn.
+	MCPServers func(ctx context.Context, userID string, connectorIDs []string) []device.MCPServerConfig
 	// OnBotEvent notifies real-time SSE listeners when a bot's busy/unread/setup state changes.
 	OnBotEvent func(userID, botID, kind string)
 }

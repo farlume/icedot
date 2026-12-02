@@ -103,7 +103,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/bots/{id}/tasks", s.auth(s.createTask))
 	mux.HandleFunc("DELETE /api/bots/{id}/tasks/{task}", s.auth(s.cancelTask))
 
-	// GitHub integration
+	// GitHub & Connectors
+	mux.HandleFunc("GET /api/connectors", s.auth(s.listConnectors))
+	mux.HandleFunc("POST /api/connectors", s.auth(s.createConnector))
+	mux.HandleFunc("PUT /api/connectors/{id}", s.auth(s.updateConnector))
+	mux.HandleFunc("POST /api/connectors/{id}/test", s.auth(s.testConnector))
+	mux.HandleFunc("DELETE /api/connectors/{id}", s.auth(s.deleteConnector))
 	mux.HandleFunc("GET /api/github/status", s.auth(s.githubStatus))
 	mux.HandleFunc("POST /api/github/oauth", s.auth(s.githubStartOAuth))
 	mux.HandleFunc("PUT /api/github/token", s.auth(s.githubSaveToken))

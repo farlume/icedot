@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
@@ -117,31 +118,35 @@ fun MeTabContent(
             .padding(contentPadding)
             .padding(horizontal = 16.dp),
     ) {
-        // 个人资料卡片
+        // 个人资料卡片（紧凑一行）
+        val userLabel = app.user?.label ?: "未登录"
+        val username = app.user?.username.orEmpty()
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .background(Palette.Surface)
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            UserBadge(app.user?.label ?: "?") {}
-            Spacer(Modifier.width(14.dp))
+            UserBadge(userLabel) {}
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    app.user?.label ?: "未登录",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Palette.Ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                app.user?.username?.let {
-                    Text("@$it", fontSize = 13.sp, color = Palette.Muted)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        userLabel,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Palette.Ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (username.isNotBlank() && !username.equals(userLabel, ignoreCase = true)) {
+                        Text("@$username", fontSize = 13.sp, color = Palette.Muted, maxLines = 1)
+                    }
                 }
                 Text(
-                    app.serverUrl,
+                    app.serverUrl.removePrefix("https://").removePrefix("http://"),
                     fontSize = 12.sp,
                     color = Palette.Faint,
                     maxLines = 1,
@@ -150,29 +155,25 @@ fun MeTabContent(
             }
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(18.dp))
 
         // 我的设备标题栏
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("我的设备", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
-                Text("在电脑或开发机运行一行脚本，接入本地 Coding Agent 与 ice 命令行", fontSize = 12.sp, color = Palette.Muted)
-            }
-            Spacer(Modifier.width(8.dp))
+            Text("我的设备", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink, modifier = Modifier.weight(1f))
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(Palette.Ink)
                     .clickable(onClick = onOpenPairing)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.Add, null, tint = Palette.OnInk, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("添加设备", color = Palette.OnInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Icon(Icons.Outlined.Add, null, tint = Palette.OnInk, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("添加", color = Palette.OnInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -235,12 +236,42 @@ fun MeTabContent(
         Spacer(Modifier.height(10.dp))
 
         val gh = app.githubStatus
+        val totalConnected = app.connectors.size + if (gh?.connected == true) 1 else 0
         Column(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .background(Palette.Surface),
         ) {
+            // 连接器中心入口
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { app.open(Screen.Connectors) }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Palette.Accent.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Extension, null, tint = Palette.Accent, modifier = Modifier.size(21.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("连接器中心", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
+                    Text(
+                        if (totalConnected > 0) "已连接 $totalConnected 个服务 · 远程 MCP 与外部集成"
+                        else "连接 Notion、Linear、高德地图或自定义远程 MCP",
+                        fontSize = 12.sp,
+                        color = Palette.Muted,
+                    )
+                }
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Palette.Faint, modifier = Modifier.size(20.dp))
+            }
+
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Palette.Border)
+
             // GitHub 集成行
             Row(
                 Modifier
@@ -484,69 +515,62 @@ private fun DeviceCard(
     val cliVer = device.capabilities.version.trim()
     val hasUpdate = latestCliVersion.isNotBlank() && cliVer != latestCliVersion
     val lastSeen = remember(device.lastSeenAt) { relativeTimeLabel(device.lastSeenAt) }
+    val installedProviders = remember(device.capabilities.providers) {
+        device.capabilities.providers.filter { it.installed }
+    }
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Palette.Surface)
-            .padding(16.dp),
+            .clickable(onClick = if (agentCount > 0) onOpenAgents else onCreateAgent)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(10.dp)
+                    .size(9.dp)
                     .clip(CircleShape)
                     .background(if (device.online) Palette.Success else Palette.Faint),
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        device.name,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Palette.Ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (cliVer.isNotBlank()) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "v$cliVer",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = Palette.Muted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Palette.Chip)
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
-                }
-                val meta = buildList {
+                Text(
+                    device.name,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Palette.Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val statusText = buildList {
                     add(
                         if (device.online) "在线"
-                        else if (lastSeen.isNotBlank()) "离线 · 上次 $lastSeen" else "离线",
+                        else if (lastSeen.isNotBlank()) "离线 · $lastSeen" else "离线",
                     )
-                    if (device.platform.isNotBlank()) add(device.platform)
-                    if (device.hostname.isNotBlank() && device.hostname != device.name) add(device.hostname)
+                    add(if (agentCount > 0) "$agentCount 个助理" else "点击创建助理")
                 }.joinToString(" · ")
-                Text(meta, fontSize = 12.sp, color = if (device.online) Palette.Success else Palette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    statusText,
+                    fontSize = 12.sp,
+                    color = if (device.online) Palette.Muted else Palette.Faint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Box {
-                IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Outlined.MoreHoriz, "更多", tint = Palette.Muted)
+                IconButton(onClick = { menu = true }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Outlined.MoreHoriz, "更多", tint = Palette.Muted, modifier = Modifier.size(20.dp))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Palette.Surface, shape = RoundedCornerShape(16.dp)) {
                     DropdownMenuItem(
-                        text = { Text("在此设备创建智能体") },
+                        text = { Text("在此设备创建助理") },
                         leadingIcon = { Icon(Icons.Outlined.Add, null) },
                         onClick = { menu = false; onCreateAgent() },
                     )
                     if (device.online) {
                         DropdownMenuItem(
-                            text = { Text("刷新 Agent 与模型") },
+                            text = { Text("刷新本地引擎与模型") },
                             leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
                             onClick = { menu = false; onProbe() },
                         )
@@ -556,6 +580,11 @@ private fun DeviceCard(
                             onClick = { menu = false; onViewLogs() },
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text(if (device.cliEnabled) "关闭本机 CLI 权限" else "开启本机 CLI 权限") },
+                        leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
+                        onClick = { menu = false; onToggleCli(!device.cliEnabled) },
+                    )
                     DropdownMenuItem(
                         text = { Text("重命名") },
                         leadingIcon = { Icon(Icons.Outlined.Edit, null) },
@@ -570,98 +599,49 @@ private fun DeviceCard(
             }
         }
 
-        if (hasUpdate) {
+        if (installedProviders.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Palette.Accent.copy(alpha = 0.1f))
-                    .clickable(onClick = onCopyUpdateCmd)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.SystemUpdateAlt, null, tint = Palette.Accent, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    "ice v$latestCliVersion 可用 · 点击复制 `ice update`",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Palette.Accent,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(Icons.Outlined.ContentCopy, null, tint = Palette.Accent, modifier = Modifier.size(14.dp))
-            }
-        }
-
-        // 已探测到的 Coding Agent 与精简版本号
-        val providers = device.capabilities.providers
-        if (providers.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                providers.forEach { p ->
-                    val bg = if (p.installed) Palette.Success.copy(alpha = 0.1f) else Palette.Chip
-                    val fg = if (p.installed) Palette.Success else Palette.Muted
-                    val ver = cleanVersionLabel(p.version)
-                    val label = if (p.installed) {
-                        if (ver.isNotBlank()) "✓ ${p.displayName} $ver" else "✓ ${p.displayName}"
-                    } else {
-                        "${p.displayName} 未安装"
-                    }
+                installedProviders.forEach { p ->
                     Text(
-                        label,
+                        p.displayName,
                         fontSize = 11.sp,
-                        fontWeight = if (p.installed) FontWeight.Medium else FontWeight.Normal,
-                        color = fg,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(bg).padding(horizontal = 8.dp, vertical = 4.dp),
+                        fontWeight = FontWeight.Medium,
+                        color = Palette.Muted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Palette.Chip)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
             }
         }
 
-        // 绑定智能体快捷入口（点击跳转到该设备的智能体列表）
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Palette.Background)
-                .clickable(onClick = if (agentCount > 0) onOpenAgents else onCreateAgent)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.SmartToy, null, tint = Palette.Muted, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (agentCount > 0) "已绑定 $agentCount 个智能体" else "还没有绑定智能体，点击创建一个",
-                fontSize = 12.sp,
-                color = if (agentCount > 0) Palette.Ink else Palette.Accent,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Palette.Faint, modifier = Modifier.size(18.dp))
-        }
-
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = Palette.Chip)
-        Spacer(Modifier.height(8.dp))
-
-        // 本机 ice 命令行权限开关
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Terminal, null, tint = Palette.Muted, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text("ice 命令行权限", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
-                Text("允许本机 ice 命令管理智能体、会话和定时任务", fontSize = 11.sp, color = Palette.Muted)
+        if (hasUpdate) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Palette.Accent.copy(alpha = 0.1f))
+                    .clickable(onClick = onCopyUpdateCmd)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.SystemUpdateAlt, null, tint = Palette.Accent, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "有新版本 v$latestCliVersion · 点击复制更新命令",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Palette.Accent,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(Icons.Outlined.ContentCopy, null, tint = Palette.Accent, modifier = Modifier.size(13.dp))
             }
-            Switch(
-                checked = device.cliEnabled,
-                onCheckedChange = onToggleCli,
-                colors = SwitchDefaults.colors(checkedThumbColor = Palette.OnInk, checkedTrackColor = Palette.Ink),
-            )
         }
     }
 }

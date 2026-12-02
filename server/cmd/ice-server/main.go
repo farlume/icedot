@@ -85,6 +85,12 @@ func run(log *slog.Logger) error {
 			}
 			return api.GitHubToken(ctx, userID)
 		},
+		MCPServers: func(ctx context.Context, userID string, connectorIDs []string) []device.MCPServerConfig {
+			if api == nil {
+				return nil
+			}
+			return api.MCPServersForBot(ctx, userID, connectorIDs)
+		},
 		OnBotEvent: func(userID, botID, kind string) {
 			if api != nil {
 				api.NotifyUser(userID, "bot_changed", map[string]any{"bot_id": botID, "kind": kind})

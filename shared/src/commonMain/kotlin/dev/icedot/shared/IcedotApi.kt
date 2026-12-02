@@ -327,6 +327,35 @@ class IcedotApi(
     suspend fun cancelSchedule(id: String) =
         callUnit { http.delete(url("/api/schedules/$id")) { auth() } }
 
+    // ---- Connectors ----
+
+    suspend fun connectors(): ConnectorsResponse =
+        call(ConnectorsResponse.serializer()) { http.get(url("/api/connectors")) { auth() } }
+
+    suspend fun createConnector(draft: ConnectorDraft): Connector =
+        call(Connector.serializer()) {
+            http.post(url("/api/connectors")) {
+                auth()
+                jsonBody(ConnectorDraft.serializer(), draft)
+            }
+        }
+
+    suspend fun updateConnector(id: String, draft: ConnectorDraft): Connector =
+        call(Connector.serializer()) {
+            http.put(url("/api/connectors/$id")) {
+                auth()
+                jsonBody(ConnectorDraft.serializer(), draft)
+            }
+        }
+
+    suspend fun testConnector(id: String): ConnectorTestResponse =
+        call(ConnectorTestResponse.serializer()) {
+            http.post(url("/api/connectors/$id/test")) { auth() }
+        }
+
+    suspend fun deleteConnector(id: String) =
+        callUnit { http.delete(url("/api/connectors/$id")) { auth() } }
+
     suspend fun markRead(botId: String) = callUnit { http.post(url("/api/bots/$botId/read")) { auth() } }
 
     suspend fun searchInBot(botId: String, q: String): List<Message> = call(MessagesResponse.serializer()) {
@@ -470,6 +499,9 @@ internal fun draftJson(draft: BotDraft): String = buildJsonObject {
         put("clear_env", true)
     } else if (draft.env != null) {
         put("env", buildJsonObject { draft.env.forEach { (k, v) -> put(k, v) } })
+    }
+    if (draft.connectors != null) {
+        put("connectors", kotlinx.serialization.json.JsonArray(draft.connectors.map { kotlinx.serialization.json.JsonPrimitive(it) }))
     }
     draft.runSetup?.let { put("run_setup", it) }
 }.toString()

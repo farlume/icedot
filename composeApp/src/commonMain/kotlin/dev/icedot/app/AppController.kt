@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.icedot.shared.ApiException
 import dev.icedot.shared.Bot
+import dev.icedot.shared.Connector
+import dev.icedot.shared.ConnectorPreset
 import dev.icedot.shared.Device
 import dev.icedot.shared.ErrorCode
 import dev.icedot.shared.GitHubStatus
@@ -25,6 +27,7 @@ enum class HomeTab { Agents, Me }
 sealed interface Screen {
     data object Home : Screen
     data object Search : Screen
+    data object Connectors : Screen
     data class Chat(val botId: String, val focusMessageId: String? = null) : Screen
     data class AgentEditor(val botId: String? = null, val initialDeviceId: String? = null) : Screen
 }
@@ -58,6 +61,11 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
     var githubStatus by mutableStateOf<GitHubStatus?>(null)
         private set
 
+    val connectors = mutableStateListOf<Connector>()
+    val connectorPresets = mutableStateListOf<ConnectorPreset>()
+    var connectorsLoading by mutableStateOf(false)
+        private set
+
     var themeMode by mutableStateOf(ThemeMode.fromKey(store.themeMode))
         private set
 
@@ -74,6 +82,7 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
     private var refreshBotsJob: Job? = null
     private var refreshDevicesJob: Job? = null
     private var refreshGitHubJob: Job? = null
+    private var refreshConnectorsJob: Job? = null
     private var eventsJob: Job? = null
 
     init {
@@ -250,6 +259,7 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
         refreshBots(silent)
         refreshDevices(silent)
         refreshGitHub(silent = true)
+        refreshConnectors(silent = true)
     }
 
     fun refreshBots(silent: Boolean = false) {
@@ -297,6 +307,33 @@ class AppController(private val store: SessionStore, private val scope: Coroutin
                 if (!silent || e.code == ErrorCode.UNAUTHORIZED) report(e)
             }
         }
+    }
+
+    fun refreshConnectors(silent: Boolean = false) {
+        if (refreshConnectorsJob?.isActive == true) return
+        refreshConnectorsJob = scope.launch {
+            if (!silent) connectorsLoading = true
+            try {
+                val res = api.connectors()
+                connectors.clear()
+                connectors.addAll(res.connectors)
+                connectorPresets.clear()
+                connectorPresets.addAll(res.presets)
+            } catch (e: ApiException) {
+                if (!silent || e.code == ErrorCode.UNAUTHORIZED) report(e)
+            } finally {
+                connectorsLoading = false
+            }
+        }
+    }
+
+    fun upsertConnector(connector: Connector) {
+        val idx = connectors.indexOfFirst { it.id == connector.id }
+        if (idx >= 0) connectors[idx] = connector else connectors.add(0, connector)
+    }
+
+    fun removeConnector(id: String) {
+        connectors.removeAll { it.id == id }
     }
 
     fun toggleDeviceCli(deviceId: String, enabled: Boolean) {

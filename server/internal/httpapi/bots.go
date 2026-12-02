@@ -80,6 +80,7 @@ type botBody struct {
 	InitScript     *string           `json:"init_script"`
 	Env            map[string]string `json:"env,omitempty"`
 	ClearEnv       bool              `json:"clear_env,omitempty"`
+	Connectors     *[]string         `json:"connectors,omitempty"`
 	RunSetup       *bool             `json:"run_setup,omitempty"`
 }
 
@@ -241,6 +242,9 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
 		}
 		in.EnvEncrypted = sealed
 	}
+	if body.Connectors != nil {
+		in.Connectors = *body.Connectors
+	}
 
 	needsSetup := in.GitHubRepo != "" || strings.TrimSpace(in.InitScript) != ""
 	if body.RunSetup != nil {
@@ -340,6 +344,10 @@ func (s *Server) updateBot(w http.ResponseWriter, r *http.Request) {
 		}
 		patch.SetEnv = true
 		patch.EnvEncrypted = sealed
+	}
+	if body.Connectors != nil {
+		patch.SetConnectors = true
+		patch.Connectors = *body.Connectors
 	}
 	b, err := s.store.UpdateBot(r.Context(), uid, existing.ID, patch)
 	if errors.Is(err, store.ErrNotFound) {

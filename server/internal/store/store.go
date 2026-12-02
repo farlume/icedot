@@ -206,6 +206,24 @@ var migrations = []string{
 	ALTER TABLE bots ADD COLUMN active_session_id TEXT NOT NULL DEFAULT '';
 	ALTER TABLE messages ADD COLUMN session_id TEXT NOT NULL DEFAULT '';
 	CREATE INDEX messages_bot_session ON messages(bot_id, session_id, id);`,
+	// Connectors (remote MCP servers & external service integrations) + per-bot connector binding.
+	`CREATE TABLE connectors (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		slug TEXT NOT NULL,
+		name TEXT NOT NULL,
+		kind TEXT NOT NULL DEFAULT 'mcp_http',
+		url TEXT NOT NULL DEFAULT '',
+		secret_encrypted BLOB,
+		tools_json TEXT NOT NULL DEFAULT '[]',
+		last_error TEXT NOT NULL DEFAULT '',
+		last_tested_at TEXT,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		UNIQUE(user_id, slug)
+	);
+	CREATE INDEX connectors_user ON connectors(user_id);
+	ALTER TABLE bots ADD COLUMN connectors TEXT NOT NULL DEFAULT '[]';`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

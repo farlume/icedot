@@ -280,19 +280,19 @@ private fun AgentCard(bot: Bot, selected: Boolean = false, onClick: () -> Unit) 
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Palette.Surface)
-            .then(if (selected) Modifier.border(1.5.dp, Palette.Accent, RoundedCornerShape(22.dp)) else Modifier)
+            .then(if (selected) Modifier.border(1.5.dp, Palette.Accent, RoundedCornerShape(20.dp)) else Modifier)
             .clickable(onClick = onClick)
-            .padding(14.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            BotAvatar(bot.shape, bot.color, 52.dp)
+            BotAvatar(bot.shape, bot.color, 48.dp)
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .size(14.dp)
+                    .size(13.dp)
                     .clip(CircleShape)
                     .background(Palette.Surface)
                     .padding(2.dp)
@@ -300,7 +300,7 @@ private fun AgentCard(bot: Bot, selected: Boolean = false, onClick: () -> Unit) 
                     .background(if (bot.isOnline) Palette.Success else Palette.Faint),
             )
         }
-        Spacer(Modifier.width(13.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -310,12 +310,10 @@ private fun AgentCard(bot: Bot, selected: Boolean = false, onClick: () -> Unit) 
                     color = Palette.Ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(7.dp))
-                StatusChip(bot.providerName, Palette.Accent)
-                Spacer(Modifier.weight(1f))
                 if (timeLabel.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
                     Text(timeLabel, fontSize = 11.sp, color = Palette.Faint)
                 }
                 if (bot.unread) {
@@ -325,52 +323,13 @@ private fun AgentCard(bot: Bot, selected: Boolean = false, onClick: () -> Unit) 
             }
 
             Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val meta = buildList {
-                    if (bot.deviceName.isNotBlank()) add(bot.deviceName)
-                    if (modelShort.isNotBlank()) add(modelShort)
-                }.joinToString(" · ")
-                if (meta.isNotBlank()) {
-                    Text(
-                        meta,
-                        fontSize = 12.sp,
-                        color = Palette.Muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                if (dirName.isNotBlank()) {
-                    if (meta.isNotBlank()) Spacer(Modifier.width(6.dp))
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Palette.Background)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Outlined.Folder, null, tint = Palette.Muted, modifier = Modifier.size(11.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            dirName,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = Palette.Muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(5.dp))
             when {
                 bot.setupStatus == SetupStatus.RUNNING || bot.setupStatus == SetupStatus.PENDING ->
                     Text("正在初始化工作目录…", fontSize = 13.sp, color = Palette.Warning, maxLines = 1)
                 bot.setupStatus == SetupStatus.FAILED ->
                     Text("初始化失败 · 点击查看日志", fontSize = 13.sp, color = Palette.Danger, maxLines = 1)
                 bot.busy ->
-                    Text("正在思考并执行任务…", fontSize = 13.sp, color = Palette.Accent, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text("正在思考…", fontSize = 13.sp, color = Palette.Accent, fontWeight = FontWeight.Medium, maxLines = 1)
                 !bot.lastMessagePreview.isNullOrBlank() ->
                     Text(
                         bot.lastMessagePreview!!,
@@ -379,8 +338,20 @@ private fun AgentCard(bot: Bot, selected: Boolean = false, onClick: () -> Unit) 
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                else ->
-                    Text("点击开始对话", fontSize = 13.sp, color = Palette.Faint, maxLines = 1)
+                else -> {
+                    val fallback = buildList {
+                        add(bot.providerName)
+                        if (modelShort.isNotBlank()) add(modelShort)
+                        if (dirName.isNotBlank()) add(dirName)
+                    }.joinToString(" · ")
+                    Text(
+                        fallback.ifBlank { "点击开始对话" },
+                        fontSize = 13.sp,
+                        color = Palette.Faint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

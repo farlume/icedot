@@ -369,7 +369,8 @@ func (a *Agent) runTurn(req device.TurnRequest) {
 			send.send(device.Event{Type: device.EvResult, IsError: true, Text: "本机未找到 codex 命令，请先安装 OpenAI Codex CLI 并确保它在 PATH 中"})
 			return
 		}
-		codexExtra := append(device.CodexMCPArgs(a.Self, a.ConfigPath, req.TurnID), a.Cfg.CodexArgs...)
+		codexExtra := append(device.CodexMCPArgs(a.Self, a.ConfigPath, req.TurnID), device.CodexRemoteMCPArgs(req.MCPServers)...)
+		codexExtra = append(codexExtra, a.Cfg.CodexArgs...)
 		args = device.CodexArgs(req, permMode, codexExtra)
 		fullPrompt := prompt
 		if req.SessionID == "" && strings.TrimSpace(req.System) != "" {
@@ -405,7 +406,7 @@ func (a *Agent) runTurn(req device.TurnRequest) {
 		if inbox != "" {
 			addDirs = []string{inbox}
 		}
-		mcpConfig := a.writeMCPConfig(req.TurnID)
+		mcpConfig := a.writeMCPConfig(req.TurnID, req.MCPServers)
 		if mcpConfig != "" {
 			defer os.Remove(mcpConfig)
 		}
@@ -476,18 +477,32 @@ func (a *Agent) runTurn(req device.TurnRequest) {
 	a.Log.Info("turn finished", "turn", req.TurnID, "provider", provider, "err", werr)
 }
 
-func (a *Agent) writeMCPConfig(turnID string) string {
-	if a.Self == "" {
+func (a *Agent) writeMCPConfig(turnID string, remote []device.MCPServerConfig) string {
+	servers := map[string]any{}
+	if a.Self != "" {
+		servers["ice"] = map[string]any{
+			"command": a.Self,
+			"args":    []string{"mcp", "--config", a.ConfigPath, "--turn", turnID},
+		}
+	}
+	for _, s := range remote {
+		name := strings.TrimSpace(s.Name)
+		if name == "" || name == "ice" || strings.TrimSpace(s.URL) == "" {
+			continue
+		}
+		entry := map[string]any{
+			"type": "http",
+			"url":  s.URL,
+		}
+		if len(s.Headers) > 0 {
+			entry["headers"] = s.Headers
+		}
+		servers[name] = entry
+	}
+	if len(servers) == 0 {
 		return ""
 	}
-	cfg := map[string]any{
-		"mcpServers": map[string]any{
-			"ice": map[string]any{
-				"command": a.Self,
-				"args":    []string{"mcp", "--config", a.ConfigPath, "--turn", turnID},
-			},
-		},
-	}
+	cfg := map[string]any{"mcpServers": servers}
 	b, _ := json.Marshal(cfg)
 	f, err := os.CreateTemp("", "ice-mcp-*.json")
 	if err != nil {

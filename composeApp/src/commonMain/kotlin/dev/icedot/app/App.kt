@@ -122,6 +122,7 @@ fun IcedotApp(store: SessionStore, openBot: String? = null, onBotOpened: () -> U
                                     when (val screen = app.current) {
                                         Screen.Home -> DesktopEmptyDetail(app)
                                         Screen.Search -> SearchScreen(app)
+                                        Screen.Connectors -> ConnectorsScreen(app, showBackButton = false)
                                         is Screen.Chat -> ChatScreen(app, screen, showBackButton = false)
                                         is Screen.AgentEditor -> AgentEditorScreen(app, screen)
                                     }
@@ -148,6 +149,7 @@ fun IcedotApp(store: SessionStore, openBot: String? = null, onBotOpened: () -> U
                                 when (screen) {
                                     Screen.Home -> HomeScreen(app)
                                     Screen.Search -> SearchScreen(app)
+                                    Screen.Connectors -> ConnectorsScreen(app)
                                     is Screen.Chat -> ChatScreen(app, screen)
                                     is Screen.AgentEditor -> AgentEditorScreen(app, screen)
                                 }

@@ -54,6 +54,14 @@ type Capabilities struct {
 	Providers []ProviderCapability `json:"providers"`
 }
 
+// MCPServerConfig describes a remote Streamable HTTP MCP server injected into
+// a device turn for engines that support MCP (Claude Code, Codex).
+type MCPServerConfig struct {
+	Name    string            `json:"name"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
 // TurnRequest asks the device to run one turn with the configured provider.
 type TurnRequest struct {
 	TurnID         string            `json:"turn_id"`
@@ -67,6 +75,7 @@ type TurnRequest struct {
 	System         string            `json:"system,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
 	Files          []FileRef         `json:"files,omitempty"`
+	MCPServers     []MCPServerConfig `json:"mcp_servers,omitempty"`
 }
 
 type FileRef struct {

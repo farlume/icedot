@@ -150,6 +150,61 @@ data class GitHubRepo(
 @Serializable
 internal data class GitHubReposResponse(val repos: List<GitHubRepo> = emptyList())
 
+// ---- Connectors ----
+
+@Serializable
+data class Connector(
+    val id: String,
+    val slug: String,
+    val name: String,
+    val kind: String = "mcp_http",
+    val url: String = "",
+    @SerialName("has_secret") val hasSecret: Boolean = false,
+    @SerialName("header_keys") val headerKeys: List<String> = emptyList(),
+    val tools: List<String> = emptyList(),
+    @SerialName("last_error") val lastError: String = "",
+    @SerialName("last_tested_at") val lastTestedAt: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class ConnectorPreset(
+    val slug: String,
+    val name: String,
+    val description: String = "",
+    val kind: String = "mcp_http",
+    @SerialName("default_url") val defaultUrl: String = "",
+    @SerialName("auth_hint") val authHint: String = "",
+    @SerialName("needs_auth") val needsAuth: Boolean = false,
+    @SerialName("docs_url") val docsUrl: String = "",
+)
+
+@Serializable
+data class ConnectorsResponse(
+    val connectors: List<Connector> = emptyList(),
+    val presets: List<ConnectorPreset> = emptyList(),
+)
+
+@Serializable
+data class ConnectorDraft(
+    val slug: String = "",
+    val name: String,
+    val url: String,
+    val token: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    @SerialName("clear_secret") val clearSecret: Boolean = false,
+    val test: Boolean = true,
+)
+
+@Serializable
+data class ConnectorTestResponse(
+    val ok: Boolean = false,
+    val tools: List<String> = emptyList(),
+    val error: String = "",
+    val connector: Connector? = null,
+)
+
 // ---- Agents (Bots) ----
 
 object ProviderId {
@@ -194,6 +249,7 @@ data class Bot(
     @SerialName("github_branch") val githubBranch: String = "",
     @SerialName("init_script") val initScript: String = "",
     @SerialName("env_keys") val envKeys: List<String> = emptyList(),
+    val connectors: List<String> = emptyList(),
     @SerialName("setup_status") val setupStatus: String = SetupStatus.READY,
     @SerialName("setup_log") val setupLog: String = "",
     @SerialName("setup_error") val setupError: String = "",
@@ -224,6 +280,7 @@ data class BotDraft(
     /** null = keep existing env on PATCH; non-null = replace env map. */
     val env: Map<String, String>? = null,
     val clearEnv: Boolean = false,
+    val connectors: List<String>? = null,
     val runSetup: Boolean? = null,
 )
 

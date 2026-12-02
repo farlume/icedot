@@ -203,6 +203,11 @@ func (r *Runner) deviceTurn(ctx context.Context, t *turn, userID string, bot *st
 		}
 	}
 
+	var mcpServers []device.MCPServerConfig
+	if len(fresh.Connectors) > 0 && r.opts.MCPServers != nil {
+		mcpServers = r.opts.MCPServers(ctx, userID, fresh.Connectors)
+	}
+
 	prompt, refs := devicePrompt(pending)
 	req := device.TurnRequest{
 		TurnID:         ids.New("t"),
@@ -216,6 +221,7 @@ func (r *Runner) deviceTurn(ctx context.Context, t *turn, userID string, bot *st
 		System:         deviceSystem(fresh),
 		Env:            envVars,
 		Files:          refs,
+		MCPServers:     mcpServers,
 	}
 	dt, err := r.opts.Devices.Start(fresh.DeviceID, req)
 	if err != nil || dt == nil {

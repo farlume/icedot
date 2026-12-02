@@ -51,6 +51,25 @@ func CodexMCPArgs(self, configPath, turnID string) []string {
 	}
 }
 
+// CodexRemoteMCPArgs returns `-c` overrides that register remote HTTP MCP
+// connectors enabled for this assistant.
+func CodexRemoteMCPArgs(servers []MCPServerConfig) []string {
+	var args []string
+	for _, s := range servers {
+		name := strings.TrimSpace(s.Name)
+		if name == "" || name == "ice" || strings.TrimSpace(s.URL) == "" {
+			continue
+		}
+		urlVal, _ := json.Marshal(s.URL)
+		args = append(args, "-c", "mcp_servers."+name+".url="+string(urlVal))
+		if len(s.Headers) > 0 {
+			hdrVal, _ := json.Marshal(s.Headers)
+			args = append(args, "-c", "mcp_servers."+name+".http_headers="+string(hdrVal))
+		}
+	}
+	return args
+}
+
 // CodexParser translates `codex exec --json` JSONL events into unified device.Events.
 type CodexParser struct {
 	threadID  string

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -51,6 +52,8 @@ type Bot struct {
 	EnvEncrypted []byte `json:"-"`
 	// EnvKeys (filled by API layer) lists configured env var names (values masked/hidden).
 	EnvKeys []string `json:"env_keys,omitempty"`
+	// Connectors lists connector IDs enabled for this assistant.
+	Connectors []string `json:"connectors,omitempty"`
 
 	// Setup lifecycle state.
 	SetupStatus     string `json:"setup_status"`
@@ -73,6 +76,7 @@ type BotInput struct {
 	GitHubBranch   string
 	InitScript     string
 	EnvEncrypted   []byte
+	Connectors     []string
 	SetupStatus    string
 }
 
@@ -90,8 +94,10 @@ type BotPatch struct {
 	GitHubBranch   *string
 	InitScript     *string
 	// SetEnv when true replaces EnvEncrypted (nil clears it).
-	SetEnv       bool
-	EnvEncrypted []byte
+	SetEnv        bool
+	EnvEncrypted  []byte
+	SetConnectors bool
+	Connectors    []string
 }
 
 type execer interface {
@@ -113,12 +119,17 @@ func insertBot(ctx context.Context, db execer, userID string, in BotInput, isDef
 	if status == "" {
 		status = SetupReady
 	}
+	conns := in.Connectors
+	if conns == nil {
+		conns = []string{}
+	}
+	connsJSON, _ := json.Marshal(conns)
 	_, err := db.ExecContext(ctx, `INSERT INTO bots(
 		id,user_id,name,shape,color,instructions,is_default,created_at,updated_at,
-		device_id,device_dir,provider,model,permission_mode,github_repo,github_branch,init_script,env_encrypted,setup_status
-	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		device_id,device_dir,provider,model,permission_mode,github_repo,github_branch,init_script,env_encrypted,connectors,setup_status
+	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, userID, in.Name, in.Shape, in.Color, in.Instructions, def, ts, ts,
-		in.DeviceID, in.DeviceDir, prov, in.Model, in.PermissionMode, in.GitHubRepo, in.GitHubBranch, in.InitScript, in.EnvEncrypted, status)
+		in.DeviceID, in.DeviceDir, prov, in.Model, in.PermissionMode, in.GitHubRepo, in.GitHubBranch, in.InitScript, in.EnvEncrypted, string(connsJSON), status)
 	return id, err
 }
 
@@ -133,24 +144,27 @@ func (s *Store) CreateBot(ctx context.Context, userID string, in BotInput) (*Bot
 const botCols = `id,user_id,name,shape,color,instructions,is_default,
 	last_assistant_id > last_read_id, last_message_preview,last_message_at,created_at,updated_at,last_assistant_id,
 	device_id,device_dir,device_session,provider,model,permission_mode,github_repo,github_branch,init_script,env_encrypted,
-	setup_status,setup_log,setup_error,active_session_id`
+	connectors,setup_status,setup_log,setup_error,active_session_id`
 
 func scanBot(sc interface{ Scan(...any) error }) (*Bot, error) {
 	var b Bot
-	var created, updated string
+	var created, updated, connsRaw string
 	var lastAt, preview sql.NullString
 	var envEnc []byte
 	if err := sc.Scan(&b.ID, &b.UserID, &b.Name, &b.Shape, &b.Color, &b.Instructions, &b.IsDefault,
 		&b.Unread, &preview, &lastAt, &created, &updated, &b.LastAssistantID,
 		&b.DeviceID, &b.DeviceDir, &b.DeviceSession, &b.Provider, &b.Model, &b.PermissionMode,
 		&b.GitHubRepo, &b.GitHubBranch, &b.InitScript, &envEnc,
-		&b.SetupStatus, &b.SetupLog, &b.SetupError, &b.ActiveSessionID); err != nil {
+		&connsRaw, &b.SetupStatus, &b.SetupLog, &b.SetupError, &b.ActiveSessionID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
 	b.EnvEncrypted = envEnc
+	if connsRaw != "" {
+		_ = json.Unmarshal([]byte(connsRaw), &b.Connectors)
+	}
 	b.CreatedAt, b.UpdatedAt = parseTime(created), parseTime(updated)
 	if b.Provider == "" {
 		b.Provider = "claude"
@@ -220,6 +234,15 @@ func (s *Store) SearchBots(ctx context.Context, userID, q string) ([]*Bot, error
 }
 
 func (s *Store) UpdateBot(ctx context.Context, userID, id string, p BotPatch) (*Bot, error) {
+	var connsJSON string
+	if p.SetConnectors {
+		conns := p.Connectors
+		if conns == nil {
+			conns = []string{}
+		}
+		b, _ := json.Marshal(conns)
+		connsJSON = string(b)
+	}
 	res, err := s.db.ExecContext(ctx, `UPDATE bots SET
 		name=COALESCE(?,name),
 		shape=COALESCE(?,shape),
@@ -234,11 +257,14 @@ func (s *Store) UpdateBot(ctx context.Context, userID, id string, p BotPatch) (*
 		github_branch=COALESCE(?,github_branch),
 		init_script=COALESCE(?,init_script),
 		env_encrypted=CASE WHEN ? THEN ? ELSE env_encrypted END,
+		connectors=CASE WHEN ? THEN ? ELSE connectors END,
 		updated_at=? WHERE id=? AND user_id=?`,
 		p.Name, p.Shape, p.Color, p.Instructions,
 		p.DeviceID, p.DeviceDir, p.Provider, p.Model, p.PermissionMode,
 		p.GitHubRepo, p.GitHubBranch, p.InitScript,
-		p.SetEnv, p.EnvEncrypted, now(), id, userID)
+		p.SetEnv, p.EnvEncrypted,
+		p.SetConnectors, connsJSON,
+		now(), id, userID)
 	if err != nil {
 		return nil, err
 	}

@@ -127,11 +127,17 @@ fun AgentEditorScreen(app: AppController, screen: Screen.AgentEditor) {
     var githubBranch by remember { mutableStateOf(existing?.githubBranch ?: "") }
     var initScript by remember { mutableStateOf(existing?.initScript ?: "") }
     var instructions by remember { mutableStateOf(existing?.instructions ?: "") }
+    val selectedConnectors = remember {
+        mutableStateListOf<String>().apply {
+            existing?.connectors?.let { addAll(it) }
+        }
+    }
 
     val hasInitialAdvanced = existing != null && (
         existing.githubRepo.isNotBlank() ||
             existing.initScript.isNotBlank() ||
             existing.envKeys.isNotEmpty() ||
+            existing.connectors.isNotEmpty() ||
             existing.instructions.isNotBlank()
         )
     var showAdvanced by remember { mutableStateOf(hasInitialAdvanced) }
@@ -253,6 +259,7 @@ fun AgentEditorScreen(app: AppController, screen: Screen.AgentEditor) {
                     initScript = initScript.trim(),
                     env = if (shouldSendEnv && envMap.isNotEmpty()) envMap else null,
                     clearEnv = isEdit && envTouched && envMap.isEmpty(),
+                    connectors = selectedConnectors.toList(),
                 )
                 val saved = if (existing == null) {
                     app.api.createBot(draft)
@@ -1115,7 +1122,68 @@ fun AgentEditorScreen(app: AppController, screen: Screen.AgentEditor) {
 
                         HorizontalDivider(color = Palette.Chip)
 
-                        // 4.4 系统设定 / Instructions
+                        // 4.4 连接器（远程 MCP）
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("连接器（远程 MCP）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { app.open(Screen.Connectors) }) {
+                                    Text("管理连接器", fontSize = 12.sp, color = Palette.Accent)
+                                }
+                            }
+                            if (provider == ProviderId.PI) {
+                                Text("提示：当前 Pi 引擎暂不支持按轮次注入远程 MCP，切换为 Claude Code 或 Codex 后生效。", fontSize = 11.sp, color = Palette.Warning)
+                            }
+                            if (app.connectors.isEmpty()) {
+                                Text(
+                                    "还没有配置远程 MCP 连接器，点击右上角「管理连接器」添加后即可在此勾选启用。",
+                                    fontSize = 12.sp,
+                                    color = Palette.Muted,
+                                )
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    app.connectors.forEach { c ->
+                                        val checked = c.id in selectedConnectors || c.slug in selectedConnectors
+                                        Row(
+                                            Modifier
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(if (checked) Palette.Accent.copy(alpha = 0.14f) else Palette.Chip)
+                                                .border(
+                                                    1.dp,
+                                                    if (checked) Palette.Accent else Palette.Border,
+                                                    RoundedCornerShape(14.dp),
+                                                )
+                                                .clickable {
+                                                    if (checked) {
+                                                        selectedConnectors.removeAll { it == c.id || it == c.slug }
+                                                    } else {
+                                                        selectedConnectors += c.id
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                if (checked) "✓ ${c.name}" else c.name,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (checked) FontWeight.Medium else FontWeight.Normal,
+                                                color = if (checked) Palette.Accent else Palette.Ink,
+                                            )
+                                            if (c.tools.isNotEmpty()) {
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("${c.tools.size}", fontSize = 11.sp, color = Palette.Muted)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = Palette.Chip)
+
+                        // 4.5 系统设定 / Instructions
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("系统设定 / Instructions", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
                             Text("补充给这个智能体的角色说明、编码规范或常用偏好", fontSize = 12.sp, color = Palette.Muted)

@@ -79,11 +79,16 @@ Chat SSE events: `user_message`, `queued`, `assistant_start`, `text_delta`, `too
 | `POST` | `/api/bots/{id}/tasks` | Create Cron, interval, or one-shot scheduled task |
 | `DELETE` | `/api/bots/{id}/tasks/{task}` | Cancel a scheduled task under an assistant |
 
-## Connectors (GitHub Built-in)
+## Connectors (Remote MCP & GitHub)
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/github/status` | Connection status, username, OAuth availability |
+| `GET` | `/api/connectors` | List user's configured remote MCP connectors (with discovered tools, never plaintext secrets) and built-in presets |
+| `POST` | `/api/connectors` | Create a remote MCP connector `{ slug?, name, url, token?, headers?, test? }` (encrypted with AES-256-GCM) |
+| `PUT` | `/api/connectors/{id}` | Update connector name, URL, or encrypted credentials (`clear_secret` to clear) |
+| `POST` | `/api/connectors/{id}/test` | Run Streamable HTTP MCP handshake (`initialize` + `tools/list`) and persist discovered tools |
+| `DELETE` | `/api/connectors/{id}` | Delete a connector and its encrypted credentials |
+| `GET` | `/api/github/status` | GitHub connection status, username, OAuth availability |
 | `POST` | `/api/github/oauth` | Start browser OAuth flow (PKCE) → `{ url }` |
 | `PUT` | `/api/github/token` | Save and verify a GitHub Personal Access Token (AES-256-GCM encrypted) |
 | `DELETE` | `/api/github` | Disconnect GitHub and delete stored token |
