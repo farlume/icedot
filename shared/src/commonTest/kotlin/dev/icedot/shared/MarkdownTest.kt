@@ -86,6 +86,44 @@ class MarkdownTest {
         val plain = Markdown.toPlainText("## Mapo **Tofu**\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- one\n- `two`")
         assertEquals("Mapo Tofu\nA · B\n1 · 2\n• one\n• two", plain)
     }
+
+    @Test
+    fun splitStreamingPreservesParsedBlocksAcrossAllConstructs() {
+        val samples = listOf(
+            "",
+            "单段落流式输出中",
+            "第一段\n\n",
+            "第一段\n\n第二段正在流式输出",
+            "# 标题\n\n段落一\n\n```kotlin\nval a = 1\n\nval b = 2\n```\n\n尾部段落",
+            "前文\n\n```kotlin\nval a = 1\n\n未闭合代码",
+            "- a\n- b\n\n1. c\n2. d",
+            "- a\n- b\n\n后接普通段落",
+            "| A | B |\n|---|---|\n| 1 | 2 |\n\n表格后文字",
+            "Windows\r\n\r\n换行段落\r\n\r\n尾部",
+        )
+        for (sample in samples) {
+            val (stable, tail) = Markdown.splitStreaming(sample)
+            assertEquals(sample, stable + tail, "concat mismatch for: $sample")
+            val combined = (if (stable.isEmpty()) emptyList() else Markdown.parse(stable)) +
+                (if (tail.isEmpty()) emptyList() else Markdown.parse(tail))
+            assertEquals(Markdown.parse(sample), combined, "block mismatch for: $sample")
+        }
+
+        // Verify completed code block moves to stable prefix while tail stays small
+        val (s1, t1) = Markdown.splitStreaming("# 标题\n\n```kotlin\nval a = 1\n\nval b = 2\n```\n\n尾部段落")
+        assertEquals("# 标题\n\n```kotlin\nval a = 1\n\nval b = 2\n```\n\n", s1)
+        assertEquals("尾部段落", t1)
+
+        // Verify unterminated code block with blank line does not split inside the fence
+        val (s2, t2) = Markdown.splitStreaming("前文\n\n```kotlin\nval a = 1\n\n未闭合代码")
+        assertEquals("前文\n\n", s2)
+        assertEquals("```kotlin\nval a = 1\n\n未闭合代码", t2)
+
+        // Verify loose list does not split between list items
+        val (s3, t3) = Markdown.splitStreaming("- a\n- b\n\n1. c\n2. d")
+        assertEquals("", s3)
+        assertEquals("- a\n- b\n\n1. c\n2. d", t3)
+    }
 }
 
 class AgentDraftAndSetupTest {

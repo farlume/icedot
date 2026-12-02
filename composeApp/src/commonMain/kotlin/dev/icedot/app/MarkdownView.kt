@@ -52,54 +52,125 @@ import dev.icedot.shared.MdBlock
 import dev.icedot.shared.MdInline
 import kotlinx.coroutines.delay
 
-/** Renders Markdown from a bot reply as Compose blocks. */
+/**
+ * Renders Markdown from a bot reply as Compose blocks.
+ * When [streaming] is true, completed top-level blocks are split out via
+ * [Markdown.splitStreaming] and skipped by Compose while only the growing tail
+ * reparses per frame. [showCursor] renders a streaming cursor at the end of the
+ * final block without injecting characters into the raw Markdown syntax.
+ */
 @Composable
-fun MarkdownView(text: String, modifier: Modifier = Modifier) {
-    val blocks = remember(text) { Markdown.parse(text) }
+fun MarkdownView(
+    text: String,
+    modifier: Modifier = Modifier,
+    streaming: Boolean = false,
+    showCursor: Boolean = streaming,
+) {
+    if (!streaming) {
+        val blocks = remember(text) { Markdown.parse(text) }
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            blocks.forEachIndexed { idx, block ->
+                MarkdownBlock(block, showCursor = showCursor && idx == blocks.lastIndex)
+            }
+        }
+        return
+    }
+
+    val (stablePrefix, activeTail) = remember(text) { Markdown.splitStreaming(text) }
+    val tailBlocks = remember(activeTail) {
+        if (activeTail.isEmpty()) emptyList() else Markdown.parse(activeTail)
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        blocks.forEach { MarkdownBlock(it) }
+        if (stablePrefix.isNotEmpty()) {
+            StableMarkdownPrefix(stablePrefix)
+        }
+        tailBlocks.forEachIndexed { idx, block ->
+            MarkdownBlock(block, showCursor = showCursor && idx == tailBlocks.lastIndex)
+        }
+        if (showCursor && tailBlocks.isEmpty()) {
+            Text("▍", fontSize = 17.sp, lineHeight = 26.sp, color = Palette.Muted)
+        }
+    }
+}
+
+/**
+ * Isolated composable keyed solely on the immutable [prefix] String so Compose
+ * skips recomposing all already-completed paragraphs/code blocks/tables while
+ * the active tail streams at 60fps.
+ */
+@Composable
+private fun StableMarkdownPrefix(prefix: String) {
+    val blocks = remember(prefix) { Markdown.parse(prefix) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEach { MarkdownBlock(it, showCursor = false) }
     }
 }
 
 @Composable
-private fun MarkdownBlock(block: MdBlock) {
+private fun MarkdownBlock(block: MdBlock, showCursor: Boolean = false) {
     val accent = Palette.Accent
     val inlineCodeBg = Palette.InlineCodeBg
+    val cursorColor = Palette.Muted
     when (block) {
-        is MdBlock.Heading -> Text(
-            inlineText(block.content, accent, inlineCodeBg),
-            fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; else -> 17.sp },
-            lineHeight = when (block.level) { 1 -> 29.sp; 2 -> 27.sp; else -> 25.sp },
-            fontWeight = if (block.level <= 2) FontWeight.Bold else FontWeight.SemiBold,
-            color = Palette.Ink,
-            modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 2.dp),
-        )
-        is MdBlock.Paragraph -> BodyText(inlineText(block.content, accent, inlineCodeBg))
+        is MdBlock.Heading -> {
+            val styled = remember(block.content, accent, inlineCodeBg, cursorColor, showCursor) {
+                inlineText(block.content, accent, inlineCodeBg, cursorColor.takeIf { showCursor })
+            }
+            Text(
+                styled,
+                fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; else -> 17.sp },
+                lineHeight = when (block.level) { 1 -> 29.sp; 2 -> 27.sp; else -> 25.sp },
+                fontWeight = if (block.level <= 2) FontWeight.Bold else FontWeight.SemiBold,
+                color = Palette.Ink,
+                modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 2.dp),
+            )
+        }
+        is MdBlock.Paragraph -> {
+            val styled = remember(block.content, accent, inlineCodeBg, cursorColor, showCursor) {
+                inlineText(block.content, accent, inlineCodeBg, cursorColor.takeIf { showCursor })
+            }
+            BodyText(styled)
+        }
         is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            block.items.forEach { item ->
+            block.items.forEachIndexed { idx, item ->
+                val itemCursor = showCursor && idx == block.items.lastIndex
+                val styled = remember(item.content, accent, inlineCodeBg, cursorColor, itemCursor) {
+                    inlineText(item.content, accent, inlineCodeBg, cursorColor.takeIf { itemCursor })
+                }
                 Row(Modifier.padding(start = (item.depth * 18).dp)) {
                     Text(
                         item.marker,
                         fontSize = 17.sp, lineHeight = 26.sp, color = Palette.Muted,
                         modifier = Modifier.widthIn(min = 18.dp).padding(end = 6.dp),
                     )
-                    BodyText(inlineText(item.content, accent, inlineCodeBg), Modifier.weight(1f))
+                    BodyText(styled, Modifier.weight(1f))
                 }
             }
         }
-        is MdBlock.Code -> CodeBlockView(block)
-        is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-            Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Palette.Faint))
-            Spacer(Modifier.width(10.dp))
-            BodyText(inlineText(block.content, accent, inlineCodeBg), color = Palette.Muted)
+        is MdBlock.Code -> CodeBlockView(block, showCursor = showCursor)
+        is MdBlock.Quote -> {
+            val styled = remember(block.content, accent, inlineCodeBg, cursorColor, showCursor) {
+                inlineText(block.content, accent, inlineCodeBg, cursorColor.takeIf { showCursor })
+            }
+            Row(Modifier.height(IntrinsicSize.Min)) {
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Palette.Faint))
+                Spacer(Modifier.width(10.dp))
+                BodyText(styled, color = Palette.Muted)
+            }
         }
-        is MdBlock.Table -> TableView(block)
-        MdBlock.Rule -> HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Palette.Faint)
+        is MdBlock.Table -> {
+            TableView(block)
+            if (showCursor) Text("▍", fontSize = 15.sp, color = cursorColor)
+        }
+        MdBlock.Rule -> {
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Palette.Faint)
+            if (showCursor) Text("▍", fontSize = 15.sp, color = cursorColor)
+        }
     }
 }
 
 @Composable
-private fun CodeBlockView(block: MdBlock.Code) {
+private fun CodeBlockView(block: MdBlock.Code, showCursor: Boolean = false) {
     val copyToClipboard = rememberCopyToClipboard()
     var copied by remember(block.code) { mutableStateOf(false) }
 
@@ -152,7 +223,7 @@ private fun CodeBlockView(block: MdBlock.Code) {
             }
         }
         Text(
-            block.code,
+            if (showCursor) block.code + " ▍" else block.code,
             fontFamily = FontFamily.Monospace,
             fontSize = 14.sp,
             lineHeight = 21.sp,
@@ -225,7 +296,13 @@ fun inlineText(
     content: List<MdInline>,
     accent: Color = LightIceColors.accent,
     inlineCodeBg: Color = LightIceColors.inlineCodeBg,
-): AnnotatedString = buildAnnotatedString { appendInlines(content, accent, inlineCodeBg) }
+    cursorColor: Color? = null,
+): AnnotatedString = buildAnnotatedString {
+    appendInlines(content, accent, inlineCodeBg)
+    if (cursorColor != null) {
+        withStyle(SpanStyle(color = cursorColor)) { append(" ▍") }
+    }
+}
 
 private fun AnnotatedString.Builder.appendInlines(
     content: List<MdInline>,

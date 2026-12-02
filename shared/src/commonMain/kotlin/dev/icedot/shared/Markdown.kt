@@ -13,6 +13,71 @@ object Markdown {
     fun parse(text: String): List<MdBlock> = BlockParser(text.replace("\r\n", "\n").split('\n')).parse()
     fun inline(text: String): List<MdInline> = InlineParser(text).parse()
 
+    /**
+     * Splits streaming Markdown into `(stablePrefix, activeTail)` at the last safe
+     * top-level block boundary so completed blocks can be memoized without reparsing
+     * the whole message on every frame.
+     *
+     * Invariant: `parse(stablePrefix) + parse(activeTail) == parse(text)`.
+     */
+    fun splitStreaming(text: String): Pair<String, String> {
+        if (text.isEmpty()) return "" to ""
+        val n = text.length
+        var openFence: String? = null
+        var inList = false
+        var pendingBlankEnd = -1
+        var pendingWasList = false
+        var lastSafeSplit = 0
+
+        var lineStart = 0
+        while (lineStart < n) {
+            var lineEnd = text.indexOf('\n', lineStart)
+            val hasNewline = lineEnd >= 0
+            if (!hasNewline) lineEnd = n
+            val contentEnd = if (lineEnd > lineStart && text[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
+            val line = text.substring(lineStart, contentEnd)
+            val nextLineStart = if (hasNewline) lineEnd + 1 else n
+
+            if (openFence != null) {
+                if (line.trimStart().startsWith(openFence)) {
+                    openFence = null
+                }
+                pendingBlankEnd = -1
+            } else if (line.isBlank()) {
+                if (pendingBlankEnd < 0 && lineStart > 0) {
+                    pendingWasList = inList
+                }
+                if (lineStart > 0) {
+                    pendingBlankEnd = nextLineStart
+                }
+            } else {
+                val fenceMatch = reFence.find(line)
+                val isListItem = (reBullet.matches(line) && !reRule.matches(line)) || reOrdered.matches(line)
+
+                if (pendingBlankEnd > 0) {
+                    if (!pendingWasList || !isListItem) {
+                        lastSafeSplit = pendingBlankEnd
+                    }
+                    pendingBlankEnd = -1
+                }
+
+                if (fenceMatch != null) {
+                    openFence = fenceMatch.groupValues[1]
+                    inList = false
+                } else if (isListItem) {
+                    inList = true
+                } else if (!line.startsWith("  ")) {
+                    inList = false
+                }
+            }
+
+            lineStart = nextLineStart
+        }
+
+        if (lastSafeSplit <= 0 || lastSafeSplit >= n) return "" to text
+        return text.substring(0, lastSafeSplit) to text.substring(lastSafeSplit)
+    }
+
     /** Readable plain text without Markdown syntax (for previews and search snippets). */
     fun toPlainText(text: String): String = parse(text).joinToString("\n") { b ->
         when (b) {

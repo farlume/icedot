@@ -35,9 +35,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,12 +86,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -99,6 +102,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -108,6 +112,11 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -127,11 +136,15 @@ import dev.icedot.shared.Message
 import dev.icedot.shared.MessageStatus
 import dev.icedot.shared.Role
 import dev.icedot.shared.SetupStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 
 private val starterPrompts = listOf(
     "概览当前项目结构",
@@ -170,46 +183,151 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
     var showTasks by remember { mutableStateOf(false) }
     var showQuickSwitcher by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
-    var highlight by remember { mutableStateOf<String?>(null) }
-    var focusing by remember { mutableStateOf(screen.focusMessageId != null) }
-    val listState = rememberLazyListState()
+    var highlight by remember(screen.botId) { mutableStateOf<String?>(null) }
+    var focusing by remember(screen.botId) { mutableStateOf(screen.focusMessageId != null) }
+    val listState = remember(screen.botId) { LazyListState() }
     val pick = rememberImagePicker { chat.upload(it) }
     val pickFile = rememberFilePicker({ chat.upload(it) }, { app.toast = it })
 
     PlatformBackHandler(enabled = searching) { searching = false }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { chat.resume() }
 
-    val items by remember(chat) { derivedStateOf { groupTimeline(chat.messages).asReversed() } }
-    val showScrollToBottom by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 1 && items.isNotEmpty() }
+    val items by remember(chat) { derivedStateOf { groupTimeline(chat.messages) } }
+    // 所有滚动状态共享同一份 remember(screen.botId) 实例，禁止在子状态上叠加 activeSessionId 导致闭包捕获过期 delegate。
+    var autoFollow by remember(screen.botId) { mutableStateOf(screen.focusMessageId == null) }
+    var lastUserScrollUp by remember(screen.botId) { mutableStateOf(false) }
+    var programmaticScrolling by remember(screen.botId) { mutableStateOf(false) }
+    var pointerDown by remember(screen.botId) { mutableStateOf(false) }
+    var initialScrolled by remember(screen.botId) { mutableStateOf(false) }
+
+    val scrollConnection = remember(screen.botId) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // 正向布局下：available.y > 0 表示手指向下滑 / 滚轮向上滚（看上方历史），立即解除贴底跟随；
+                // available.y < 0 表示向底部滚动。
+                if (available.y > 0f && listState.canScrollBackward) {
+                    lastUserScrollUp = true
+                    autoFollow = false
+                } else if (available.y < 0f) {
+                    lastUserScrollUp = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val showScrollToBottom by remember(screen.botId) {
+        derivedStateOf {
+            if (items.isEmpty() || !initialScrolled) return@derivedStateOf false
+            listState.distanceToBottomPx() > 120
+        }
     }
     val deviceOffline = bot != null && !bot!!.isOnline
 
-    LaunchedEffect(chat) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    // 监听用户滚动状态：拖动离开底部立即解除跟随；向下滑到底并松手停稳后恢复贴底跟随。
+    LaunchedEffect(screen.botId, listState) {
+        snapshotFlow {
+            listOf(listState.isScrollInProgress, listState.canScrollForward, programmaticScrolling, pointerDown)
+        }
             .distinctUntilChanged()
-            .collect { last -> if (last >= items.size - 3) chat.loadOlder() }
+            .collect { (inProgress, canForward, programmatic, pressed) ->
+                if (programmatic) return@collect
+                if (inProgress && canForward) {
+                    autoFollow = false
+                } else if (!inProgress && !pressed && !focusing && initialScrolled) {
+                    if (shouldReengageAutoFollow(lastUserScrollUp, listState.distanceToBottomPx(), canForward)) {
+                        autoFollow = true
+                        lastUserScrollUp = false
+                    }
+                }
+            }
+    }
+
+    // 首次加载或切换会话后直接落底并开启贴底跟随，避免从顶部闪跳到底部。
+    LaunchedEffect(screen.botId, chat.activeSessionId) {
+        initialScrolled = false
+        if (screen.focusMessageId != null) {
+            initialScrolled = true
+            return@LaunchedEffect
+        }
+        snapshotFlow { chat.loading }.first { !it }
+        if (items.isNotEmpty()) {
+            snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 }
+            programmaticScrolling = true
+            try {
+                val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                listState.scrollToItem(lastIdx)
+            } finally {
+                programmaticScrolling = false
+            }
+        }
+        autoFollow = true
+        lastUserScrollUp = false
+        initialScrolled = true
+    }
+
+    // 滑近顶部时向前加载更早消息，并在插入前后锚定当前首条可见消息防止视口跳动。
+    LaunchedEffect(screen.botId, chat, initialScrolled) {
+        if (!initialScrolled) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                if (firstIdx <= 3 && chat.hasMore && !chat.loading && !chat.loadingOlder) {
+                    var anchorKey: Any? = null
+                    var anchorOffset = 0
+                    chat.loadOlder(
+                        onBeforePrepend = {
+                            val anchor = listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key != "older" && it.key != "bottom_anchor" }
+                            if (anchor != null) {
+                                anchorKey = anchor.key
+                                anchorOffset = if (anchor.index == listState.firstVisibleItemIndex) {
+                                    listState.firstVisibleItemScrollOffset
+                                } else {
+                                    (-anchor.offset).coerceAtLeast(0)
+                                }
+                            }
+                        },
+                        onAfterPrepend = {
+                            val key = anchorKey ?: return@loadOlder
+                            val newIdx = groupTimeline(chat.messages).indexOfFirst { it.key == key }
+                            if (newIdx >= 0) {
+                                programmaticScrolling = true
+                                try {
+                                    listState.scrollToItem(newIdx, anchorOffset)
+                                } finally {
+                                    programmaticScrolling = false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
     }
 
     suspend fun focus(messageId: String) {
         focusing = true
+        autoFollow = false
         try {
             if (!chat.ensureLoaded(messageId)) {
                 app.toast = "这条消息太早了，没能定位到"
                 return
             }
-            val idx = items.indexOfFirst { item ->
+            val currentItems = groupTimeline(chat.messages)
+            val idx = currentItems.indexOfFirst { item ->
                 when (item) {
                     is ChatItem.Msg -> item.message.id == messageId
                     is ChatItem.Steps -> item.messages.any { it.id == messageId }
                 }
             }
             if (idx >= 0) {
-                listState.scrollToItem(idx)
-                val info = listState.layoutInfo
-                val item = info.visibleItemsInfo.firstOrNull { it.index == idx }
-                val viewport = info.viewportEndOffset - info.viewportStartOffset
-                if (item != null && item.size > viewport) listState.scrollBy((item.size - viewport + 48).toFloat())
+                val listIdx = idx + if (chat.loadingOlder) 1 else 0
+                programmaticScrolling = true
+                try {
+                    listState.scrollToItem(listIdx)
+                } finally {
+                    programmaticScrolling = false
+                }
             }
             highlight = messageId
             delay(1800)
@@ -224,9 +342,63 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
         snapshotFlow { chat.loading }.collect { if (!it) { focus(target); return@collect } }
     }
 
-    LaunchedEffect(chat) {
-        snapshotFlow { chat.messages.lastOrNull()?.let { it.id to it.text.length } }
-            .collect { if (!focusing && listState.firstVisibleItemIndex <= 1) listState.scrollToItem(0) }
+    // 用户发送新消息时恢复贴底并滚到最新位置。
+    LaunchedEffect(screen.botId, chat.sendScrollSeq) {
+        if (chat.sendScrollSeq == 0) return@LaunchedEffect
+        autoFollow = true
+        lastUserScrollUp = false
+        withFrameNanos { }
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 0) {
+            programmaticScrolling = true
+            try {
+                listState.scrollToItem(total - 1)
+            } catch (_: CancellationException) {
+                coroutineContext.ensureActive()
+                autoFollow = false
+            } finally {
+                programmaticScrolling = false
+            }
+        }
+    }
+
+    // 业界标准贴底平滑跟随（ChatGPT / Claude 模式）：
+    // - 处于底部（autoFollow == true）且用户未按住/未手动拖动时，随流式增长按帧平滑下滑；
+    // - 大跨度变化（大块插入、键盘弹起）直接贴底不掉队；
+    // - 用户任何按压或上滑手势立刻中断并让权，看上面时纹丝不动。
+    LaunchedEffect(screen.botId, chat, listState) {
+        while (true) {
+            snapshotFlow {
+                autoFollow && !focusing && initialScrolled && !pointerDown &&
+                    !listState.isScrollInProgress && listState.canScrollForward
+            }.first { it }
+
+            val total = listState.layoutInfo.totalItemsCount
+            val remaining = listState.distanceToBottomPx()
+            if (total <= 0 || remaining <= 0) {
+                withFrameNanos { }
+                continue
+            }
+
+            programmaticScrolling = true
+            try {
+                val step = autoFollowScrollStepPx(remaining)
+                if (step == null) {
+                    listState.scrollToItem(total - 1)
+                } else if (step > 0f) {
+                    val consumed = listState.scrollBy(step)
+                    if (consumed < 0.5f && listState.canScrollForward) {
+                        listState.scrollToItem(total - 1)
+                    }
+                }
+            } catch (_: CancellationException) {
+                coroutineContext.ensureActive()
+                autoFollow = false
+            } finally {
+                programmaticScrolling = false
+            }
+            withFrameNanos { }
+        }
     }
 
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -264,31 +436,42 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
                 }
             }
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                val showPendingTyping = chat.active && items.firstOrNull().let { top ->
-                    when (top) {
-                        is ChatItem.Msg -> top.message.role == Role.USER
+            Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(scrollConnection)) {
+                val showPendingTyping = chat.active && items.lastOrNull().let { bottom ->
+                    when (bottom) {
+                        is ChatItem.Msg -> bottom.message.role == Role.USER
                         is ChatItem.Steps -> false
                         null -> true
                     }
                 }
                 LazyColumn(
                     state = listState,
-                    reverseLayout = true,
+                    reverseLayout = false,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (initialScrolled || chat.loading || items.isEmpty()) 1f else 0f)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    pointerDown = event.changes.any { it.pressed }
+                                }
+                            }
+                        },
                 ) {
-                    if (showPendingTyping) {
-                        item(key = "typing_pending") {
-                            TypingIndicatorBubble()
+                    if (chat.loadingOlder) item(key = "older") {
+                        Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Muted, strokeWidth = 2.dp)
                         }
                     }
                     items(items, key = { it.key }) { item ->
                         when (item) {
                             is ChatItem.Msg -> MessageItem(
-                                app,
-                                item.message,
+                                app = app,
+                                chat = chat,
+                                m = item.message,
                                 highlighted = item.message.id == highlight,
                                 waiting = if (item.message.id !in chat.queued) null
                                 else "排队中 · 当前任务做完后处理",
@@ -299,9 +482,14 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
                             is ChatItem.Steps -> StepsTimeline(app, chat, item)
                         }
                     }
-                    if (chat.loadingOlder) item(key = "older") {
-                        Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Muted, strokeWidth = 2.dp)
+                    if (showPendingTyping) {
+                        item(key = "typing_pending") {
+                            TypingIndicatorBubble()
+                        }
+                    }
+                    if (items.isNotEmpty() || showPendingTyping) {
+                        item(key = "bottom_anchor") {
+                            Spacer(Modifier.height(1.dp))
                         }
                     }
                 }
@@ -370,7 +558,20 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 ) {
                     CircleButton(Icons.Outlined.ArrowDownward, "回到最新消息", size = 40.dp) {
-                        scope.launch { listState.animateScrollToItem(0) }
+                        autoFollow = true
+                        lastUserScrollUp = false
+                        scope.launch {
+                            programmaticScrolling = true
+                            try {
+                                val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                listState.animateScrollToItem(lastIdx)
+                            } catch (_: CancellationException) {
+                                coroutineContext.ensureActive()
+                                autoFollow = false
+                            } finally {
+                                programmaticScrolling = false
+                            }
+                        }
                     }
                 }
             }
@@ -641,6 +842,7 @@ private fun SetupBanner(
 @Composable
 private fun MessageItem(
     app: AppController,
+    chat: ChatController,
     m: Message,
     highlighted: Boolean,
     waiting: String? = null,
@@ -676,77 +878,220 @@ private fun MessageItem(
             }
         }
         Role.TOOL -> AttachmentsView(app, m.attachments)
-        else -> Column(Modifier.fillMaxWidth()) {
-            val streaming = m.status == MessageStatus.STREAMING
-            when {
-                m.text.isNotBlank() -> AssistantBubble(
-                    m.text + if (streaming) " ▍" else "",
-                    bg ?: Palette.AssistantBubble,
-                    Modifier,
+        else -> {
+            val smooth = chat.shouldSmoothReveal(m)
+            if (smooth) {
+                StreamingAssistantMessageItem(
+                    app = app,
+                    chat = chat,
+                    m = m,
+                    bubbleColor = bg ?: Palette.AssistantBubble,
+                    copied = copied,
+                    onCopy = {
+                        copyToClipboard(m.text)
+                        copied = true
+                        app.toast = "已复制回复"
+                    },
+                    onRetry = onRetry,
                 )
-                streaming && m.toolCalls.isEmpty() -> TypingIndicatorBubble()
+            } else {
+                StaticAssistantMessageItem(
+                    app = app,
+                    m = m,
+                    bubbleColor = bg ?: Palette.AssistantBubble,
+                    copied = copied,
+                    onCopy = {
+                        copyToClipboard(m.text)
+                        copied = true
+                        app.toast = "已复制回复"
+                    },
+                    onRetry = onRetry,
+                )
             }
-            AttachmentsView(app, m.attachments)
+        }
+    }
+}
+
+@Composable
+private fun StreamingAssistantMessageItem(
+    app: AppController,
+    chat: ChatController,
+    m: Message,
+    bubbleColor: Color,
+    copied: Boolean,
+    onCopy: () -> Unit,
+    onRetry: (() -> Unit)?,
+) {
+    var shownLen by remember(m.id) { mutableIntStateOf(chat.initialRevealedLength(m)) }
+    val latestText by rememberUpdatedState(m.text)
+    val latestStatus by rememberUpdatedState(m.status)
+    val pacer = remember(m.id) { SmoothTextPacer() }
+
+    LaunchedEffect(m.id) {
+        var lastNanos = 0L
+        while (true) {
+            val statusNow = latestStatus
+            val targetNow = latestText
+            if (statusNow != MessageStatus.STREAMING && statusNow != MessageStatus.COMPLETE) {
+                shownLen = targetNow.length
+                chat.finishReveal(m.id, shownLen)
+                break
+            }
+            if (shownLen == targetNow.length) {
+                if (statusNow != MessageStatus.STREAMING) {
+                    chat.finishReveal(m.id, shownLen)
+                    break
+                }
+                // 已追平当前内容：零开销挂起，直到下一批流式文本或结束事件到达。
+                lastNanos = 0L
+                snapshotFlow { latestText.length to latestStatus }
+                    .first { (len, st) -> len != shownLen || st != MessageStatus.STREAMING }
+                continue
+            }
+            withFrameNanos { frameNanos ->
+                val dt = if (lastNanos == 0L) 1.0 / 60.0 else (frameNanos - lastNanos) / 1_000_000_000.0
+                lastNanos = frameNanos
+                val target = latestText
+                val status = latestStatus
+                if (shownLen > target.length) {
+                    shownLen = alignUtf16Boundary(target, target.length)
+                    chat.recordRevealedLength(m.id, shownLen)
+                } else if (shownLen < target.length) {
+                    val next = pacer.step(
+                        target = target,
+                        currentLength = shownLen,
+                        dtSeconds = dt,
+                        draining = status != MessageStatus.STREAMING,
+                    )
+                    if (next != shownLen) {
+                        shownLen = next
+                        chat.recordRevealedLength(m.id, next)
+                    }
+                }
+            }
+        }
+    }
+
+    val safeLen = shownLen.coerceIn(0, m.text.length)
+    val visibleText = if (safeLen == m.text.length) m.text else m.text.substring(0, safeLen)
+    val stillActive = m.status == MessageStatus.STREAMING || safeLen < m.text.length
+
+    Column(Modifier.fillMaxWidth()) {
+        when {
+            visibleText.isNotBlank() -> AssistantBubble(
+                text = visibleText,
+                color = bubbleColor,
+                modifier = Modifier,
+                streaming = true,
+                showCursor = stillActive,
+            )
+            m.status == MessageStatus.STREAMING && m.toolCalls.isEmpty() -> TypingIndicatorBubble()
+        }
+        AttachmentsView(app, m.attachments)
+        AssistantStatusRow(
+            m = m,
+            streaming = stillActive,
+            copied = copied,
+            onCopy = onCopy,
+            onRetry = onRetry,
+        )
+    }
+}
+
+@Composable
+private fun StaticAssistantMessageItem(
+    app: AppController,
+    m: Message,
+    bubbleColor: Color,
+    copied: Boolean,
+    onCopy: () -> Unit,
+    onRetry: (() -> Unit)?,
+) {
+    val streaming = m.status == MessageStatus.STREAMING
+    Column(Modifier.fillMaxWidth()) {
+        when {
+            m.text.isNotBlank() -> AssistantBubble(
+                text = m.text,
+                color = bubbleColor,
+                modifier = Modifier,
+                streaming = false,
+                showCursor = false,
+            )
+            streaming && m.toolCalls.isEmpty() -> TypingIndicatorBubble()
+        }
+        AttachmentsView(app, m.attachments)
+        AssistantStatusRow(
+            m = m,
+            streaming = streaming,
+            copied = copied,
+            onCopy = onCopy,
+            onRetry = onRetry,
+        )
+    }
+}
+
+@Composable
+private fun AssistantStatusRow(
+    m: Message,
+    streaming: Boolean,
+    copied: Boolean,
+    onCopy: () -> Unit,
+    onRetry: (() -> Unit)?,
+) {
+    Row(
+        Modifier.padding(start = 6.dp, top = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        when (m.status) {
+            MessageStatus.ERROR -> Text("回复失败", color = Palette.Danger, fontSize = 12.sp)
+            MessageStatus.CANCELLED -> Text("已停止", color = Palette.Muted, fontSize = 12.sp)
+            MessageStatus.TIMEOUT -> Text("已超时", color = Palette.Danger, fontSize = 12.sp)
+        }
+        if ((m.status == MessageStatus.ERROR || m.status == MessageStatus.TIMEOUT) && onRetry != null) {
             Row(
-                Modifier.padding(start = 6.dp, top = 3.dp),
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Palette.Accent.copy(alpha = 0.12f))
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                when (m.status) {
-                    MessageStatus.ERROR -> Text("回复失败", color = Palette.Danger, fontSize = 12.sp)
-                    MessageStatus.CANCELLED -> Text("已停止", color = Palette.Muted, fontSize = 12.sp)
-                    MessageStatus.TIMEOUT -> Text("已超时", color = Palette.Danger, fontSize = 12.sp)
-                }
-                if ((m.status == MessageStatus.ERROR || m.status == MessageStatus.TIMEOUT) && onRetry != null) {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Palette.Accent.copy(alpha = 0.12f))
-                            .clickable(onClick = onRetry)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Outlined.Refresh,
-                            contentDescription = "重试",
-                            tint = Palette.Accent,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            "重试",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Palette.Accent,
-                        )
-                    }
-                }
-                if (!streaming && m.text.isNotBlank()) {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                copyToClipboard(m.text)
-                                copied = true
-                                app.toast = "已复制回复"
-                            }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                            contentDescription = "复制回复",
-                            tint = if (copied) Palette.Success else Palette.Faint,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            if (copied) "已复制" else "复制",
-                            fontSize = 11.sp,
-                            color = if (copied) Palette.Success else Palette.Faint,
-                        )
-                    }
-                }
+                Icon(
+                    Icons.Outlined.Refresh,
+                    contentDescription = "重试",
+                    tint = Palette.Accent,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    "重试",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Palette.Accent,
+                )
+            }
+        }
+        if (!streaming && m.text.isNotBlank()) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onCopy)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = "复制回复",
+                    tint = if (copied) Palette.Success else Palette.Faint,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    if (copied) "已复制" else "复制",
+                    fontSize = 11.sp,
+                    color = if (copied) Palette.Success else Palette.Faint,
+                )
             }
         }
     }
@@ -790,14 +1135,22 @@ private fun TypingIndicatorBubble(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun AssistantBubble(text: String, color: Color, modifier: Modifier) {
+private fun AssistantBubble(
+    text: String,
+    color: Color,
+    modifier: Modifier,
+    streaming: Boolean = false,
+    showCursor: Boolean = streaming,
+) {
     SelectionContainer(modifier) {
         MarkdownView(
-            text,
-            Modifier
+            text = text,
+            modifier = Modifier
                 .clip(RoundedCornerShape(22.dp))
                 .background(color)
                 .padding(horizontal = 18.dp, vertical = 12.dp),
+            streaming = streaming,
+            showCursor = showCursor,
         )
     }
 }
@@ -1533,4 +1886,14 @@ private fun SessionsSheet(
             containerColor = Palette.Surface,
         )
     }
+}
+
+internal fun LazyListState.distanceToBottomPx(): Int {
+    val info = layoutInfo
+    val total = info.totalItemsCount
+    if (total == 0 || !canScrollForward) return 0
+    val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return 0
+    if (lastVisible.index < total - 1) return Int.MAX_VALUE
+    val contentEnd = info.viewportEndOffset - info.afterContentPadding
+    return (lastVisible.offset + lastVisible.size - contentEnd).coerceAtLeast(1)
 }

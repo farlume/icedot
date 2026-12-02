@@ -1,6 +1,7 @@
 package dev.icedot.app
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +82,17 @@ class ChatController(
     /** Tools currently running, by tool call id (only known while streaming). */
     val running = mutableStateMapOf<String, RunningTool>()
 
+    /** Incremented when the user sends a message so the chat screen jumps back to bottom. */
+    var sendScrollSeq by mutableIntStateOf(0)
+        private set
+    /** Incremented as smooth streaming text reveals more characters while pinned at bottom. */
+    var revealScrollSeq by mutableIntStateOf(0)
+        private set
+
+    private val revealedLengths = mutableMapOf<String, Int>()
+    private val preReplayLengths = mutableMapOf<String, Int>()
+    private val liveStreamIds = mutableStateMapOf<String, Boolean>()
+
     private var sendJob: Job? = null
     private var followJob: Job? = null
     private var setupJob: Job? = null
@@ -141,6 +153,11 @@ class ChatController(
         messages.clear()
         messages.addAll(page.messages.sortedBy { it.id })
         if (streaming) messages.addAll(locals)
+        if (!active) {
+            revealedLengths.clear()
+            preReplayLengths.clear()
+            liveStreamIds.clear()
+        }
         hasMore = page.hasMore
         app.markReadLocally(botId)
         true
@@ -151,20 +168,27 @@ class ChatController(
         false
     }
 
-    fun loadOlder() {
+    fun loadOlder(onBeforePrepend: (() -> Unit)? = null, onAfterPrepend: (suspend () -> Unit)? = null) {
         if (!hasMore || loadingOlder || loading) return
         val first = messages.firstOrNull { !it.id.startsWith("~") } ?: return
         loadingOlder = true
         scope.launch {
+            var prepended = false
             try {
                 val page = api.messages(botId, before = first.id, sessionId = activeSessionId.ifBlank { null })
                 val known = messages.mapTo(HashSet()) { it.id }
-                messages.addAll(0, page.messages.filter { it.id !in known }.sortedBy { it.id })
+                val toAdd = page.messages.filter { it.id !in known }.sortedBy { it.id }
+                if (toAdd.isNotEmpty()) {
+                    onBeforePrepend?.invoke()
+                    messages.addAll(0, toAdd)
+                    prepended = true
+                }
                 hasMore = page.hasMore
             } catch (e: ApiException) {
                 app.report(e)
             } finally {
                 loadingOlder = false
+                if (prepended) onAfterPrepend?.invoke()
             }
         }
     }
@@ -249,6 +273,7 @@ class ChatController(
             attachments = attachments,
             status = MessageStatus.STREAMING,
         )
+        sendScrollSeq++
         if (active) {
             queued += localId
             sendQueued(text, attachments, localId)
@@ -372,15 +397,47 @@ class ChatController(
                     }
                 }
                 if (replay && ev.queueId == null) {
+                    for (m in messages) {
+                        if (!m.id.startsWith("~") && m.id > ev.message.id && m.role == Role.ASSISTANT) {
+                            val prev = revealedLengths[m.id] ?: m.text.length
+                            preReplayLengths[m.id] = maxOf(preReplayLengths[m.id] ?: 0, prev)
+                        }
+                    }
                     messages.removeAll { !it.id.startsWith("~") && it.id > ev.message.id }
                     running.clear()
                 }
                 upsert(ev.message)
             }
-            is StreamEvent.AssistantStart -> upsert(ev.message)
-            is StreamEvent.TextDelta -> update(ev.messageId) { it.copy(text = it.text + ev.delta) }
+            is StreamEvent.AssistantStart -> {
+                liveStreamIds[ev.message.id] = true
+                revealedLengths[ev.message.id] = preReplayLengths.remove(ev.message.id)
+                    ?.coerceAtMost(ev.message.text.length)
+                    ?: ev.message.text.length
+                upsert(ev.message)
+            }
+            is StreamEvent.TextDelta -> {
+                if (ev.messageId !in liveStreamIds) {
+                    liveStreamIds[ev.messageId] = true
+                    val existingLen = messages.firstOrNull { it.id == ev.messageId }?.text?.length ?: 0
+                    if (ev.messageId !in revealedLengths) revealedLengths[ev.messageId] = existingLen
+                }
+                update(ev.messageId) { it.copy(text = it.text + ev.delta) }
+            }
             is StreamEvent.ToolCallEvent -> update(ev.messageId) { it.copy(toolCalls = it.toolCalls + ev.toolCall) }
-            is StreamEvent.AssistantEnd -> upsert(ev.message)
+            is StreamEvent.AssistantEnd -> {
+                val id = ev.message.id
+                if (ev.message.status != MessageStatus.COMPLETE) {
+                    revealedLengths[id] = ev.message.text.length
+                    liveStreamIds.remove(id)
+                } else {
+                    val shown = revealedLengths[id]
+                    if (shown == null || shown >= ev.message.text.length) {
+                        revealedLengths[id] = ev.message.text.length
+                        liveStreamIds.remove(id)
+                    }
+                }
+                upsert(ev.message)
+            }
             is StreamEvent.ToolStart -> running[ev.toolCallId] = RunningTool(TimeSource.Monotonic.markNow(), ev.limitMs)
             is StreamEvent.ToolResult -> {
                 ev.message.toolCallId?.let { running.remove(it) }
@@ -549,6 +606,9 @@ class ChatController(
                 val created = api.createSession(botId, title = title, activate = true)
                 activeSessionId = created.id
                 messages.clear()
+                revealedLengths.clear()
+                preReplayLengths.clear()
+                liveStreamIds.clear()
                 hasMore = false
                 reloadSessions()
                 app.toast = "已新建会话「${created.title.ifBlank { "新会话" }}」"
@@ -660,6 +720,41 @@ class ChatController(
                 app.report(e)
             }
         }
+    }
+
+    /** Whether [message] should use frame-paced smooth text reveal. */
+    fun shouldSmoothReveal(message: Message): Boolean {
+        if (message.role != Role.ASSISTANT) return false
+        if (message.status == MessageStatus.STREAMING) return true
+        return message.status == MessageStatus.COMPLETE && message.id in liveStreamIds
+    }
+
+    /** Starting revealed character count when [message] enters composition. */
+    fun initialRevealedLength(message: Message): Int {
+        if (!shouldSmoothReveal(message)) return message.text.length
+        val saved = revealedLengths[message.id]
+            ?: return if (message.id in liveStreamIds) 0 else message.text.length
+        return resumeRevealedLength(
+            text = message.text,
+            savedLength = saved,
+            streaming = message.status == MessageStatus.STREAMING,
+        )
+    }
+
+    /** Persists revealed progress and pulses auto-follow scroll tracking. */
+    fun recordRevealedLength(messageId: String, length: Int) {
+        val prev = revealedLengths[messageId] ?: 0
+        revealedLengths[messageId] = length
+        if (length > prev) {
+            revealScrollSeq++
+        }
+    }
+
+    /** Marks smooth reveal complete once the trailing text finishes draining. */
+    fun finishReveal(messageId: String, length: Int) {
+        revealedLengths[messageId] = length
+        liveStreamIds.remove(messageId)
+        revealScrollSeq++
     }
 
     private fun upsert(message: Message) {
