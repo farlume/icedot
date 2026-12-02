@@ -1001,6 +1001,7 @@ private fun StreamingAssistantMessageItem(
         }
         AttachmentsView(app, m.attachments)
         AssistantStatusRow(
+            app = app,
             m = m,
             streaming = stillActive,
             copied = copied,
@@ -1033,6 +1034,7 @@ private fun StaticAssistantMessageItem(
         }
         AttachmentsView(app, m.attachments)
         AssistantStatusRow(
+            app = app,
             m = m,
             streaming = streaming,
             copied = copied,
@@ -1044,6 +1046,7 @@ private fun StaticAssistantMessageItem(
 
 @Composable
 private fun AssistantStatusRow(
+    app: AppController,
     m: Message,
     streaming: Boolean,
     copied: Boolean,
@@ -1085,6 +1088,8 @@ private fun AssistantStatusRow(
             }
         }
         if (!streaming && m.text.isNotBlank()) {
+            val memScope = rememberCoroutineScope()
+            var remembered by remember(m.id) { mutableStateOf(false) }
             Row(
                 Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -1103,6 +1108,38 @@ private fun AssistantStatusRow(
                     if (copied) "已复制" else "复制",
                     fontSize = 11.sp,
                     color = if (copied) Palette.Success else Palette.Faint,
+                )
+            }
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !remembered) {
+                        remembered = true
+                        memScope.launch {
+                            try {
+                                val snippet = m.text.trim().take(800)
+                                app.api.addMemory(m.botId, snippet)
+                                app.toast = "已存入长期记忆"
+                            } catch (e: ApiException) {
+                                remembered = false
+                                app.report(e)
+                            }
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (remembered) Icons.Outlined.Check else Icons.Outlined.AutoAwesome,
+                    contentDescription = "存入长期记忆",
+                    tint = if (remembered) Palette.Success else Palette.Faint,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    if (remembered) "已记住" else "记住",
+                    fontSize = 11.sp,
+                    color = if (remembered) Palette.Success else Palette.Faint,
                 )
             }
         }

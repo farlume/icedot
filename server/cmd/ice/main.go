@@ -81,6 +81,8 @@ func main() {
 		err = cmdGitHub(rest)
 	case "connector", "connectors":
 		err = cmdConnector(rest)
+	case "memory", "memories":
+		err = cmdMemory(rest)
 	case "update", "upgrade":
 		err = cmdUpdate(rest)
 	case "mcp":

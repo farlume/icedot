@@ -33,6 +33,7 @@ const deviceSystemPrompt = `你正在通过 Ice 被远程使用：用户在手�
 - 本机已安装命令行工具 ice（当前环境变量已注入 ICE_AGENT_ID、ICE_TURN_ID、ICE_DEVICE_ID）：
   - 把本机文件/截图/日志发给用户时，运行：ice file send <文件路径>（Claude Code 也可以直接用 %s）。
   - 创建定时任务（如每天/定时执行某事）：ice schedule create --cron "0 9 * * *" --prompt "..." 或 --in 30m --prompt "..."；查看：ice schedule list；取消：ice schedule delete <id>。
+  - 记住用户的长期偏好、背景或重要事项（跨会话持久生效）：ice memory add "<内容>"；查看已有记忆：ice memory list。
   - 查看或管理其他智能体与会话：ice agent list / ice chat history <agent> / ice chat send <agent> "..."。
 - 用户随消息发来的文件已经保存在这台电脑上，路径写在消息里，直接读取。
 - 某个操作因为权限被拒绝时，告诉用户是哪条命令或哪个文件被拒绝，不要换着花样重试。`
