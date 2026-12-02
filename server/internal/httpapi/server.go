@@ -116,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/connectors/oauth/start", s.auth(s.startConnectorOAuth))
 	mux.HandleFunc("PUT /api/connectors/{id}", s.auth(s.updateConnector))
 	mux.HandleFunc("POST /api/connectors/{id}/test", s.auth(s.testConnector))
+	mux.HandleFunc("POST /api/connectors/{id}/call", s.auth(s.callConnector))
 	mux.HandleFunc("DELETE /api/connectors/{id}", s.auth(s.deleteConnector))
 	mux.HandleFunc("GET /api/github/status", s.auth(s.githubStatus))
 	mux.HandleFunc("POST /api/github/oauth", s.auth(s.githubStartOAuth))

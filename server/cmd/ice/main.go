@@ -79,6 +79,8 @@ func main() {
 		err = cmdFile(rest)
 	case "github", "gh":
 		err = cmdGitHub(rest)
+	case "connector", "connectors":
+		err = cmdConnector(rest)
 	case "update", "upgrade":
 		err = cmdUpdate(rest)
 	case "mcp":

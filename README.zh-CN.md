@@ -124,7 +124,8 @@ Icedot 的目标是成为连接你日常工具的统一开源个人助理：
 - **已实现**
   - [x] 多设备一键配对与实时在线状态（macOS / Linux / Windows）
   - [x] 多本地引擎支持：Claude Code、Codex、Pi
-  - [x] 多会话线程、跨会话 **长期记忆（Memory）**、全局搜索、Android 原生语音输入、平滑流式渲染与零漂移阅读锁定
+  - [x] 多会话线程、跨会话 **长期记忆（Memory）**、全局搜索、Android 原生语音输入与系统分享入口（Share Sheet）、平滑流式渲染与零漂移阅读锁定
+  - [x] 移动端原生凭据安全（**AndroidKeyStore AES-256-GCM** 与 **iOS Keychain**）
   - [x] 定时自动化任务（Cron / 固定间隔 / 单次延时）与后台通知
   - [x] 内置 **GitHub** 与 **Google 全家桶**（Gmail / Google 日历 / Google Drive）连接器
   - [x] **可插拔远程 MCP 连接器中心**：内置常用预设（DeepWiki、Context7、Notion、Linear、高德地图）与自定义远程 MCP，支持 **MCP OAuth 2.1 一键浏览器授权**（PKCE + 动态客户端注册 + 自动刷新）及按助理粒度启用
@@ -133,8 +134,7 @@ Icedot 的目标是成为连接你日常工具的统一开源个人助理：
 - **后续计划**
   - [ ] **更多原生连接器**：日历、笔记、消息与更多日常效率服务深度集成
   - [ ] **移动端交互式审批卡片**：对敏感操作在手机端二次确认
-  - [ ] **移动端安全增强**：Token 存储升级至 iOS Keychain 与 Android EncryptedSharedPreferences
-  - [ ] **更丰富的多模态交互**：语音输入与更多附件类型预览
+  - [ ] **Web 端（PWA）**：在任意浏览器中随时访问你的个人助理
 
 ---
 

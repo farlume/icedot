@@ -124,7 +124,8 @@ Icedot is designed to grow into a unified personal assistant connected to the to
 - **Available Now**
   - [x] Multi-device pairing & live online status (macOS / Linux / Windows)
   - [x] Multiple local engines: Claude Code, Codex, and Pi
-  - [x] Multi-session conversation threads, cross-session **Long-Term Memory**, full-text search, Android voice input, and smooth streaming UI
+  - [x] Multi-session conversation threads, cross-session **Long-Term Memory**, full-text search, Android voice input & Share Sheet, and smooth streaming UI
+  - [x] Native mobile credential security (**AndroidKeyStore AES-256-GCM** & **iOS Keychain**)
   - [x] Scheduled automations (Cron, interval, one-shot) & background notifications
   - [x] Built-in **GitHub** & **Google Workspace** (Gmail, Calendar, Drive) connectors
   - [x] **Pluggable Remote MCP Connectors** — built-in presets (DeepWiki, Context7, Notion, Linear, Amap) + custom Streamable HTTP MCP servers with one-click **MCP OAuth 2.1** (PKCE + Dynamic Client Registration + auto-refresh) and per-assistant enablement
@@ -133,8 +134,7 @@ Icedot is designed to grow into a unified personal assistant connected to the to
 - **Planned Next**
   - [ ] **More Native Connectors** — deeper calendar, notes, messaging, and workflow integrations
   - [ ] **Interactive Approval & Permission Cards** — finer-grained approval prompts from your phone for sensitive actions
-  - [ ] **Enhanced Mobile Security** — native Keychain (iOS) and EncryptedSharedPreferences (Android) token storage
-  - [ ] **Richer Multimodal Experience** — voice input and richer attachment previews
+  - [ ] **Web Client (PWA)** — lightweight browser companion alongside native apps
 
 ---
 

@@ -37,7 +37,7 @@ const deviceSystemPrompt = `你正在通过 Ice 被远程使用：用户在手�
 - 用户随消息发来的文件已经保存在这台电脑上，路径写在消息里，直接读取。
 - 某个操作因为权限被拒绝时，告诉用户是哪条命令或哪个文件被拒绝，不要换着花样重试。`
 
-func deviceSystem(bot *store.Bot, memories []*store.Memory) string {
+func deviceSystem(bot *store.Bot, memories []*store.Memory, conns []*store.Connector) string {
 	s := fmt.Sprintf(deviceSystemPrompt, bot.Name, device.SendFileTool)
 	if in := strings.TrimSpace(bot.Instructions); in != "" {
 		s += "\n\n# 用户给你的设定\n" + in
@@ -52,6 +52,19 @@ func deviceSystem(bot *store.Bot, memories []*store.Memory) string {
 		if len(lines) > 0 {
 			s += "\n\n# 长期记忆（跨会话持久有效）\n" + strings.Join(lines, "\n")
 		}
+	}
+	if len(conns) > 0 {
+		var lines []string
+		for _, c := range conns {
+			toolsStr := ""
+			if len(c.Tools) > 0 {
+				toolsStr = "（工具：" + strings.Join(c.Tools, ", ") + "）"
+			}
+			lines = append(lines, fmt.Sprintf("- %s (slug=%s)%s", c.Name, c.Slug, toolsStr))
+		}
+		s += "\n\n# 已连接的外部服务（连接器）\n" +
+			"以下外部服务已授权，可直接调用对应 MCP 工具；若当前引擎未暴露 MCP 工具，可通过命令调用：`ice connector call <slug> <tool> '<json参数>'`（例如 `ice connector call notion notion-search '{\"query\":\"...\"}'`）：\n" +
+			strings.Join(lines, "\n")
 	}
 	return s
 }
@@ -215,10 +228,25 @@ func (r *Runner) deviceTurn(ctx context.Context, t *turn, userID string, bot *st
 	}
 
 	var mcpServers []device.MCPServerConfig
-	if len(fresh.Connectors) > 0 && r.opts.MCPServers != nil {
+	if r.opts.MCPServers != nil {
 		mcpServers = r.opts.MCPServers(ctx, userID, fresh.Connectors)
 	}
 	memories, _ := r.store.Memories(ctx, bot.ID)
+	allConns, _ := r.store.Connectors(ctx, userID)
+	var enabledConns []*store.Connector
+	if len(fresh.Connectors) == 0 {
+		enabledConns = allConns
+	} else {
+		want := map[string]bool{}
+		for _, id := range fresh.Connectors {
+			want[id] = true
+		}
+		for _, c := range allConns {
+			if want[c.ID] || want[c.Slug] {
+				enabledConns = append(enabledConns, c)
+			}
+		}
+	}
 
 	prompt, refs := devicePrompt(pending)
 	req := device.TurnRequest{
@@ -230,7 +258,7 @@ func (r *Runner) deviceTurn(ctx context.Context, t *turn, userID string, bot *st
 		Prompt:         prompt,
 		Dir:            fresh.DeviceDir,
 		SessionID:      providerSession,
-		System:         deviceSystem(fresh, memories),
+		System:         deviceSystem(fresh, memories, enabledConns),
 		Env:            envVars,
 		Files:          refs,
 		MCPServers:     mcpServers,

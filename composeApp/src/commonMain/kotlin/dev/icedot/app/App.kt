@@ -62,7 +62,13 @@ import dev.icedot.shared.SessionStore
 import kotlinx.coroutines.delay
 
 @Composable
-fun IcedotApp(store: SessionStore, openBot: String? = null, onBotOpened: () -> Unit = {}) {
+fun IcedotApp(
+    store: SessionStore,
+    openBot: String? = null,
+    onBotOpened: () -> Unit = {},
+    sharedText: String? = null,
+    onSharedConsumed: () -> Unit = {},
+) {
     setSingletonImageLoaderFactory { ctx ->
         ImageLoader.Builder(ctx)
             .components { add(KtorNetworkFetcherFactory()) }
@@ -105,6 +111,20 @@ fun IcedotApp(store: SessionStore, openBot: String? = null, onBotOpened: () -> U
                         if (openBot != null) {
                             if ((app.current as? Screen.Chat)?.botId != openBot) app.open(Screen.Chat(openBot))
                             onBotOpened()
+                        }
+                    }
+                    LaunchedEffect(sharedText, app.bots.size) {
+                        val incoming = sharedText?.trim().orEmpty()
+                        if (incoming.isNotEmpty() && app.bots.isNotEmpty()) {
+                            val targetId = (app.current as? Screen.Chat)?.botId ?: app.bots.first().id
+                            val prev = app.draftFor(targetId)
+                            val merged = if (prev.isBlank()) incoming else "$prev\n$incoming"
+                            app.saveDraft(targetId, merged)
+                            if ((app.current as? Screen.Chat)?.botId != targetId) {
+                                app.open(Screen.Chat(targetId))
+                            }
+                            app.toast = "已填入分享内容，可直接发送"
+                            onSharedConsumed()
                         }
                     }
                     PlatformBackHandler(enabled = app.stack.size > 1) { app.back() }

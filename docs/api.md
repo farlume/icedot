@@ -91,6 +91,7 @@ Chat SSE events: `user_message`, `queued`, `assistant_start`, `text_delta`, `too
 | `POST` | `/api/connectors/oauth/start` | Start MCP OAuth 2.1 browser flow (RFC 9728 / RFC 8414 discovery + RFC 7591 DCR + PKCE) → `{ url }` |
 | `PUT` | `/api/connectors/{id}` | Update connector name, URL, or encrypted credentials (`clear_secret` to clear) |
 | `POST` | `/api/connectors/{id}/test` | Run Streamable HTTP MCP handshake (`initialize` + `tools/list`) and persist discovered tools |
+| `POST` | `/api/connectors/{id}/call` | Proxy a tool call `{ tool, arguments }` through the server (auto-refreshing OAuth tokens; used by `ice connector call` for Pi and other engines) |
 | `DELETE` | `/api/connectors/{id}` | Delete a connector and its encrypted credentials |
 | `GET` | `/api/github/status` | GitHub connection status, username, OAuth availability |
 | `POST` | `/api/github/oauth` | Start browser OAuth flow (PKCE) → `{ url }` |

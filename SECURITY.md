@@ -27,7 +27,7 @@ Before exposing `ice-server` beyond localhost:
 We document current trade-offs transparently and track them on our roadmap:
 
 - **Mobile Cleartext HTTP Support**: Android (`usesCleartextTraffic="true"`) and iOS (`NSAllowsArbitraryLoads=YES`) currently allow plain HTTP so self-hosters can connect over private LANs without custom CAs. Public deployments must always use HTTPS.
-- **Mobile Token Storage**: Client session tokens are currently stored in Android `SharedPreferences` (`allowBackup="false"`), iOS `NSUserDefaults`, and Desktop `java.util.prefs`. Migrating to iOS Keychain and Android EncryptedSharedPreferences is planned.
+- **Mobile Token Storage**: Client session tokens are protected using **AndroidKeyStore AES-256-GCM** on Android (`allowBackup="false"`) and **iOS Keychain** (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) on iOS, with automatic migration from legacy plaintext preferences. Desktop uses `java.util.prefs`.
 
 ## Reporting a Vulnerability
 

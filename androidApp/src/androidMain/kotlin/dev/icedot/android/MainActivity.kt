@@ -21,23 +21,43 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     /** Bot to open, from a tapped notification. */
     private val openBot = mutableStateOf<String?>(null)
+    /** Text shared from another app via Android Share Sheet. */
+    private val sharedText = mutableStateOf<String?>(null)
     private var backgroundPoll: Job? = null
 
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        intent.getStringExtra(Notifier.EXTRA_BOT_ID)?.let { openBot.value = it }
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                sharedText.value = it
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val store = SessionStore(AndroidKeyValueStore(this))
-        openBot.value = intent.getStringExtra(Notifier.EXTRA_BOT_ID)
-        setContent { IcedotApp(store, openBot = openBot.value, onBotOpened = { openBot.value = null }) }
+        handleIntent(intent)
+        setContent {
+            IcedotApp(
+                store,
+                openBot = openBot.value,
+                onBotOpened = { openBot.value = null },
+                sharedText = sharedText.value,
+                onSharedConsumed = { sharedText.value = null },
+            )
+        }
         Notifier.schedule(this)
         maybeAskPermission()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(Notifier.EXTRA_BOT_ID)?.let { openBot.value = it }
+        handleIntent(intent)
     }
 
     override fun onStart() {

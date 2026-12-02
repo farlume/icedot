@@ -169,13 +169,17 @@ func (s *Server) viewConnector(c *store.Connector) connectorView {
 }
 
 // MCPServersForBot resolves enabled remote MCP connectors for a bot turn.
+// When connectorIDs is empty, all configured connectors for the user are enabled by default.
 func (s *Server) MCPServersForBot(ctx context.Context, userID string, connectorIDs []string) []device.MCPServerConfig {
-	if len(connectorIDs) == 0 {
-		return nil
-	}
 	all, err := s.store.Connectors(ctx, userID)
 	if err != nil || len(all) == 0 {
 		return nil
+	}
+	targets := connectorIDs
+	if len(targets) == 0 {
+		for _, c := range all {
+			targets = append(targets, c.ID)
+		}
 	}
 	byID := make(map[string]*store.Connector, len(all))
 	bySlug := make(map[string]*store.Connector, len(all))
@@ -185,7 +189,7 @@ func (s *Server) MCPServersForBot(ctx context.Context, userID string, connectorI
 	}
 	seen := map[string]bool{}
 	var out []device.MCPServerConfig
-	for _, ref := range connectorIDs {
+	for _, ref := range targets {
 		c := byID[ref]
 		if c == nil {
 			c = bySlug[ref]
@@ -742,4 +746,75 @@ func (s *Server) googleMCP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(out)
+}
+
+func (s *Server) callConnector(w http.ResponseWriter, r *http.Request) {
+	uid := currentUser(r).ID
+	c, err := s.store.Connector(r.Context(), uid, r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "连接器不存在")
+		return
+	}
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	var req struct {
+		Tool      string          `json:"tool"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	req.Tool = strings.TrimSpace(req.Tool)
+	if req.Tool == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "缺少 tool 名称")
+		return
+	}
+	cs := s.refreshConnectorOAuthIfNeeded(r.Context(), uid, c)
+	cctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+
+	if c.Kind == "google" {
+		if cs.OAuth == nil || cs.OAuth.Token.Access == "" {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "Google 授权已失效，请重新连接")
+			return
+		}
+		rpcBody, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": req.Tool, "arguments": req.Arguments},
+		})
+		out, err := connectors.ServeGoogleMCP(cctx, s.httpClient, cs.OAuth.Token.Access, rpcBody)
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		var parsed struct {
+			Result struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+				IsError bool `json:"isError"`
+			} `json:"result"`
+		}
+		_ = json.Unmarshal(out, &parsed)
+		text := ""
+		if len(parsed.Result.Content) > 0 {
+			text = parsed.Result.Content[0].Text
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": !parsed.Result.IsError, "text": text})
+		return
+	}
+
+	text, cerr := connectors.CallMCPTool(cctx, s.httpClient, c.URL, cs.toHTTPHeaders(), req.Tool, req.Arguments)
+	if cerr != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    false,
+			"error": connectors.SanitizeError(cerr, cs.secretValues()...),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "text": text})
 }

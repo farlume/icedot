@@ -24,4 +24,4 @@ open Icedot.xcodeproj    # run on simulator or device; pre-build runs Gradle aut
 
 - Running on a physical iOS device requires selecting your own Development Team for target `Icedot` in Xcode.
 - For remote access on real devices, serve `ice-server` over HTTPS (Caddy / Cloudflare Tunnel / Tailscale). Note that `.dev` domains are HSTS-preloaded on iOS and always require HTTPS.
-- Session tokens are currently stored in `NSUserDefaults` (see [../SECURITY.md](../SECURITY.md) for the Keychain migration roadmap).
+- Session tokens are stored securely in **iOS Keychain** (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) with automatic migration from legacy `NSUserDefaults`.

@@ -1130,9 +1130,6 @@ fun AgentEditorScreen(app: AppController, screen: Screen.AgentEditor) {
                                     Text("管理连接器", fontSize = 12.sp, color = Palette.Accent)
                                 }
                             }
-                            if (provider == ProviderId.PI) {
-                                Text("提示：当前 Pi 引擎暂不支持按轮次注入远程 MCP，切换为 Claude Code 或 Codex 后生效。", fontSize = 11.sp, color = Palette.Warning)
-                            }
                             if (app.connectors.isEmpty()) {
                                 Text(
                                     "还没有配置远程 MCP 连接器，点击右上角「管理连接器」添加后即可在此勾选启用。",

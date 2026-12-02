@@ -186,6 +186,62 @@ func ProbeMCP(ctx context.Context, client *http.Client, endpoint string, headers
 	return tools, nil
 }
 
+// CallMCPTool executes a single tool on a remote Streamable HTTP MCP server.
+func CallMCPTool(ctx context.Context, client *http.Client, endpoint string, headers map[string]string, toolName string, arguments json.RawMessage) (string, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	sessionID, err := mcpCall(ctx, client, endpoint, headers, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "icedot", "version": "0.2.0"},
+		},
+	}, nil)
+	if err != nil {
+		return "", fmt.Errorf("初始化连接失败：%w", err)
+	}
+	var args any = map[string]any{}
+	if len(bytes.TrimSpace(arguments)) > 0 {
+		_ = json.Unmarshal(arguments, &args)
+	}
+	var callRes struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	}
+	if _, err := mcpCall(ctx, client, endpoint, headers, sessionID, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      toolName,
+			"arguments": args,
+		},
+	}, &callRes); err != nil {
+		return "", err
+	}
+	var parts []string
+	for _, c := range callRes.Content {
+		if c.Text != "" {
+			parts = append(parts, c.Text)
+		}
+	}
+	text := strings.Join(parts, "\n")
+	if callRes.IsError {
+		if text == "" {
+			text = "工具返回错误"
+		}
+		return "", errors.New(text)
+	}
+	return text, nil
+}
+
 func mcpCall(ctx context.Context, client *http.Client, endpoint string, headers map[string]string, sessionID string, payload any, out any) (string, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
