@@ -26,7 +26,15 @@ func ClaudeArgs(req TurnRequest, permissionMode, mcpConfig string, addDirs, extr
 		args = append(args, "--append-system-prompt", req.System)
 	}
 	if mcpConfig != "" {
-		args = append(args, "--mcp-config", mcpConfig, "--allowedTools", SendFileTool)
+		allowed := []string{SendFileTool}
+		for _, s := range req.MCPServers {
+			if name := strings.TrimSpace(s.Name); name != "" && name != "ice" {
+				// Claude Code matches MCP server-wide permission with `mcp__<server>`
+				// (and some versions accept `mcp__<server>__*`).
+				allowed = append(allowed, "mcp__"+name, "mcp__"+name+"__*")
+			}
+		}
+		args = append(args, "--mcp-config", mcpConfig, "--allowedTools", strings.Join(allowed, ","))
 	}
 	for _, d := range addDirs {
 		args = append(args, "--add-dir", d)

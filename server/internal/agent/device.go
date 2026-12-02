@@ -226,6 +226,37 @@ func (r *Runner) deviceTurn(ctx context.Context, t *turn, userID string, bot *st
 			providerSession = bs.DeviceSession
 		}
 	}
+	// Guard against mismatched session IDs across engines (e.g. Pi .jsonl path vs Claude/Codex UUID).
+	if providerSession != "" {
+		isPiFile := strings.HasSuffix(providerSession, ".jsonl") || strings.Contains(providerSession, "/")
+		if (fresh.Provider == device.ProviderPi && !isPiFile) || (fresh.Provider != device.ProviderPi && isPiFile) {
+			providerSession = ""
+		}
+	}
+
+	var recentHistory string
+	if providerSession == "" && len(pending) > 0 {
+		if hist, _, herr := r.store.MessagesInSession(ctx, bot.ID, t.sessionID, pending[0].ID, 12); herr == nil && len(hist) > 0 {
+			var lines []string
+			for _, m := range hist {
+				if (m.Role != "user" && m.Role != "assistant") || strings.TrimSpace(m.Text) == "" {
+					continue
+				}
+				txt := strings.TrimSpace(m.Text)
+				if len([]rune(txt)) > 400 {
+					txt = string([]rune(txt)[:400]) + "…"
+				}
+				who := "用户"
+				if m.Role == "assistant" {
+					who = "助理"
+				}
+				lines = append(lines, who+"："+txt)
+			}
+			if len(lines) > 0 {
+				recentHistory = "\n\n# 最近对话上下文（切换引擎后自动衔接）\n" + strings.Join(lines, "\n")
+			}
+		}
+	}
 
 	var mcpServers []device.MCPServerConfig
 	if r.opts.MCPServers != nil {
@@ -258,7 +289,7 @@ func (r *Runner) deviceTurn(ctx context.Context, t *turn, userID string, bot *st
 		Prompt:         prompt,
 		Dir:            fresh.DeviceDir,
 		SessionID:      providerSession,
-		System:         deviceSystem(fresh, memories, enabledConns),
+		System:         deviceSystem(fresh, memories, enabledConns) + recentHistory,
 		Env:            envVars,
 		Files:          refs,
 		MCPServers:     mcpServers,
