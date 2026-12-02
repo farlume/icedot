@@ -7,13 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Planned
+- More native personal productivity connectors (calendars, notes, messaging).
+
+## [0.4.0] - 2026-12-02
+
 ### Added
 - **Quick Prompts**: Per-assistant one-tap prompt shortcuts (`GET/POST/DELETE /api/bots/{id}/prompts`) with a horizontal quick-prompt chip bar and management dialog in `ChatScreen` and the Web Companion.
 - **Interactive Approval Cards (Human-in-the-Loop)**: Request and decide approvals (`POST /api/bots/{id}/approvals`, `GET /api/approvals/pending`, `POST /api/approvals/{aid}/decision`) with optional blocking wait (`wait=true`) and interactive "允许执行 / 拒绝" cards in both mobile/desktop and Web clients.
 - **Lightweight Web Companion (PWA)**: Zero-dependency responsive Web App embedded directly in `ice-server` (`/` and `/manifest.json`) supporting login/register, assistant switching, SSE streaming chat, quick prompts, interactive approval cards, and one-tap "Remember".
-
-### Planned
-- More native personal productivity connectors (calendars, notes, messaging).
+- **README Visual Showcase**: Added 4 headless-rendered mobile screenshots (`docs/screenshots/`) and a reproducible `ScreenshotGeneratorTest`.
 
 ## [0.3.0] - 2026-12-02
 
