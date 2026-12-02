@@ -24,6 +24,7 @@ type Config struct {
 	GitHubAppSlug     string        // GITHUB_APP_SLUG
 	GoogleClientID    string        // GOOGLE_CLIENT_ID: optional Google Workspace OAuth 2.0 Client
 	GoogleSecret      string        // GOOGLE_CLIENT_SECRET
+	NotifyWebhookURL  string        // NOTIFY_WEBHOOK_URL: optional push webhook (ntfy, Feishu, Slack/Discord, generic JSON)
 
 	BackupDir      string        // BACKUP_DIR: where snapshots go; default <data>/backups
 	BackupInterval time.Duration // BACKUP_INTERVAL: default 24h; "off" disables
@@ -46,6 +47,7 @@ func FromEnv() Config {
 		GitHubAppSlug:     os.Getenv("GITHUB_APP_SLUG"),
 		GoogleClientID:    os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleSecret:      os.Getenv("GOOGLE_CLIENT_SECRET"),
+		NotifyWebhookURL:  strings.TrimSpace(os.Getenv("NOTIFY_WEBHOOK_URL")),
 	}
 	c.BackupDir = env("BACKUP_DIR", strings.TrimRight(c.DataDir, "/")+"/backups")
 	c.BackupInterval = envDuration("BACKUP_INTERVAL", 24*time.Hour)

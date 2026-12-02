@@ -18,6 +18,7 @@ import (
 	"github.com/nightlume/icedot/server/internal/device"
 	"github.com/nightlume/icedot/server/internal/files"
 	"github.com/nightlume/icedot/server/internal/httpapi"
+	"github.com/nightlume/icedot/server/internal/notify"
 	"github.com/nightlume/icedot/server/internal/oauth"
 	"github.com/nightlume/icedot/server/internal/secret"
 	"github.com/nightlume/icedot/server/internal/store"
@@ -71,6 +72,10 @@ func run(log *slog.Logger) error {
 
 	fs := &files.Service{Dir: filepath.Join(cfg.DataDir, "files"), Store: st}
 	hub := device.NewHub()
+	notifier := notify.New(cfg.NotifyWebhookURL)
+	if notifier != nil {
+		log.Info("push webhook enabled")
+	}
 
 	// Create runner first with placeholder GitHubToken; bind api.GitHubToken below.
 	var api *httpapi.Server
@@ -94,6 +99,21 @@ func run(log *slog.Logger) error {
 		OnBotEvent: func(userID, botID, kind string) {
 			if api != nil {
 				api.NotifyUser(userID, "bot_changed", map[string]any{"bot_id": botID, "kind": kind})
+			}
+			if kind == "turn_end" && notifier != nil {
+				go func() {
+					nctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					if b, err := st.Bot(nctx, userID, botID); err == nil && b.Unread {
+						preview := ""
+						if b.LastMessagePreview != nil {
+							preview = *b.LastMessagePreview
+						}
+						if perr := notifier.Send(nctx, b.ID, b.Name, preview); perr != nil {
+							log.Warn("push webhook failed", "bot", botID, "err", perr)
+						}
+					}
+				}()
 			}
 		},
 	}

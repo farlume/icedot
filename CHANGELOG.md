@@ -7,12 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Planned
+- More native personal productivity connectors (calendars, notes, messaging).
+- Interactive mobile approval cards for sensitive actions.
+- Web (PWA) companion client.
+
+## [0.3.0] - 2026-12-02
+
 ### Added
 - **Connectors Center & MCP OAuth 2.1**: Manage built-in presets (GitHub, Google Workspace, DeepWiki, Context7, Notion, Linear, Amap) and custom Streamable HTTP MCP servers with one-click browser OAuth 2.1 (RFC 9728/8414 discovery + RFC 7591 DCR + PKCE + auto-refresh), encrypted credential storage, per-assistant binding, and automatic injection into Claude Code / Codex.
 - **Built-in Google Workspace Connector**: One-click Google OAuth 2.0 + in-process `/api/mcp/google` exposing 8 tools across Gmail (search, read, draft, send), Google Calendar (list, create), and Google Drive (search, read docs).
 - **Cross-Session Long-Term Memory**: Per-assistant persistent memory API (`/api/bots/{id}/memories`), automatic system prompt injection, in-app memory management sheet, one-tap "Remember" action on replies, and autonomous `ice memory add` support.
 - **Android Voice Input & Share Sheet**: Native speech-to-text microphone button in the chat input bar and `ACTION_SEND` text sharing from other Android apps directly into an assistant's chat input.
 - **Native Mobile Token Security**: Session tokens are now protected with AndroidKeyStore AES-256-GCM on Android and iOS Keychain on iOS (with seamless migration from legacy preferences).
+- **Real-Time Push Webhooks (`NOTIFY_WEBHOOK_URL`)**: Optional out-of-band push notifications on reply and scheduled-task completion with automatic formatting for ntfy, Feishu/Lark, Slack/Discord, and generic JSON webhooks.
 - **GHCR Multi-Arch Docker Workflow**: Automated `linux/amd64` and `linux/arm64` image publishing via GitHub Actions.
 - **Cleaner Mobile UI**: Streamlined the "Me" tab device cards and Home assistant list into compact, distraction-free layouts.
 
