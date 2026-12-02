@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/device"
 )
 
 // runSetup prepares an agent's workspace on this device:

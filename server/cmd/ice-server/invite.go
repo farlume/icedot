@@ -10,8 +10,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/config"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/config"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 const inviteUsage = `用法：

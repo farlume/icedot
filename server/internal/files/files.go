@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 // MaxSize caps uploaded images (they are sent to the model inline).

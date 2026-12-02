@@ -16,10 +16,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/connectors"
-	"github.com/nightlume/icedot/server/internal/device"
-	"github.com/nightlume/icedot/server/internal/oauth"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/connectors"
+	"github.com/farlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/oauth"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 var reConnectorSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)

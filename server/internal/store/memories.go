@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/ids"
+	"github.com/farlume/icedot/server/internal/ids"
 )
 
 // Memory is a persistent cross-session fact or preference remembered for an assistant.

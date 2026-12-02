@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/ids"
+	"github.com/farlume/icedot/server/internal/ids"
 )
 
 type File struct {

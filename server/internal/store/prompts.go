@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/ids"
+	"github.com/farlume/icedot/server/internal/ids"
 )
 
 // QuickPrompt is a user-defined one-tap shortcut attached to an assistant.

@@ -38,7 +38,7 @@ automation
 Optional CLI command (once ready to apply via `gh`, keeping the repository private until you choose to publish):
 
 ```bash
-gh repo edit nightlume/icedot \
+gh repo edit farlume/icedot \
   --description "An open-source, self-hosted personal AI assistant for Android, iOS, and Desktop — powered by local agent engines (Claude Code, Codex, Pi) on your own devices." \
   --add-topic personal-assistant,ai-assistant,ai-agent,self-hosted,claude-code,codex,open-source,kotlin-multiplatform,compose-multiplatform,golang,android,ios,desktop-app,mcp,sqlite,automation
 ```
@@ -75,7 +75,7 @@ First open-source release of **Icedot (Ice)** — a self-hosted personal AI assi
 ### Quick Start
 
 ```bash
-git clone https://github.com/nightlume/icedot.git
+git clone https://github.com/farlume/icedot.git
 cd icedot/server
 cp .env.example .env
 docker compose up -d --build
@@ -86,7 +86,7 @@ Then install the Android APK from the release assets (or run Desktop/iOS from so
 
 ### Security Notice
 
-Please read [SECURITY.md](https://github.com/nightlume/icedot/blob/main/SECURITY.md) before exposing `ice-server` publicly: keep `REGISTRATION=invite` or `closed`, always put HTTPS in front of the server, and review device permission modes (`bypassPermissions` vs `acceptEdits`).
+Please read [SECURITY.md](https://github.com/farlume/icedot/blob/main/SECURITY.md) before exposing `ice-server` publicly: keep `REGISTRATION=invite` or `closed`, always put HTTPS in front of the server, and review device permission modes (`bypassPermissions` vs `acceptEdits`).
 
 ### What's Next
 

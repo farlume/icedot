@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/agent"
-	"github.com/nightlume/icedot/server/internal/files"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/agent"
+	"github.com/farlume/icedot/server/internal/files"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {

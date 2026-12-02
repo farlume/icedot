@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/device"
 )
 
 func TestInstallScriptRejectsUntrustedForwardedHostAndShellInjection(t *testing.T) {

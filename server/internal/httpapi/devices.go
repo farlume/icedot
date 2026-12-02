@@ -15,10 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/device"
-	"github.com/nightlume/icedot/server/internal/files"
-	"github.com/nightlume/icedot/server/internal/ids"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/files"
+	"github.com/farlume/icedot/server/internal/ids"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 type deviceKey struct{}

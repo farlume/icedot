@@ -15,10 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/device"
-	"github.com/nightlume/icedot/server/internal/files"
-	"github.com/nightlume/icedot/server/internal/secret"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/files"
+	"github.com/farlume/icedot/server/internal/secret"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 var (

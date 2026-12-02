@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/cron"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/cron"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 const (

@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/device"
-	"github.com/nightlume/icedot/server/internal/ids"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/ids"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 // deviceSilence is how long a turn or setup may go without any event or alive

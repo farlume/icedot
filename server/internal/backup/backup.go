@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 type Config struct {

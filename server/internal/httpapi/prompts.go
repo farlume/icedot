@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 func (s *Server) listQuickPrompts(w http.ResponseWriter, r *http.Request) {

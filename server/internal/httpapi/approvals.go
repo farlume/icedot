@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/ids"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/ids"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 // approvalHub coordinates in-flight Human-in-the-Loop approval requests

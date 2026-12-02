@@ -9,9 +9,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/agent"
-	"github.com/nightlume/icedot/server/internal/device"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/agent"
+	"github.com/farlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 var (

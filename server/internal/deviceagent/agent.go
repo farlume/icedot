@@ -23,7 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/device"
 )
 
 // Config is what `ice` keeps between runs (a 0600 JSON file).

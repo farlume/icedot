@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/ids"
+	"github.com/farlume/icedot/server/internal/ids"
 )
 
 type User struct {

@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nightlume/icedot/server/internal/ids"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/ids"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 // listSessions returns all conversation threads for an agent, ensuring at least one exists.

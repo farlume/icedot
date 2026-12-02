@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 var reUsername = regexp.MustCompile(`^[a-zA-Z0-9_.-]{3,32}$`)

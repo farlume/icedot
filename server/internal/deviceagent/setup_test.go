@@ -4,9 +4,9 @@ import "testing"
 
 func TestValidateGitCloneInputs(t *testing.T) {
 	valid := [][2]string{
-		{"https://github.com/nightlume/icedot.git", ""},
-		{"https://github.com/nightlume/icedot.git", "main"},
-		{"git@github.com:nightlume/icedot.git", "release/v0.2"},
+		{"https://github.com/farlume/icedot.git", ""},
+		{"https://github.com/farlume/icedot.git", "main"},
+		{"git@github.com:farlume/icedot.git", "release/v0.2"},
 	}
 	for _, tc := range valid {
 		if err := validateGitCloneInputs(tc[0], tc[1]); err != nil {

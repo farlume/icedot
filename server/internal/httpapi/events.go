@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/device"
 )
 
 type userEvent struct {

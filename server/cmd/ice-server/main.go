@@ -12,16 +12,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/agent"
-	"github.com/nightlume/icedot/server/internal/backup"
-	"github.com/nightlume/icedot/server/internal/config"
-	"github.com/nightlume/icedot/server/internal/device"
-	"github.com/nightlume/icedot/server/internal/files"
-	"github.com/nightlume/icedot/server/internal/httpapi"
-	"github.com/nightlume/icedot/server/internal/notify"
-	"github.com/nightlume/icedot/server/internal/oauth"
-	"github.com/nightlume/icedot/server/internal/secret"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/agent"
+	"github.com/farlume/icedot/server/internal/backup"
+	"github.com/farlume/icedot/server/internal/config"
+	"github.com/farlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/files"
+	"github.com/farlume/icedot/server/internal/httpapi"
+	"github.com/farlume/icedot/server/internal/notify"
+	"github.com/farlume/icedot/server/internal/oauth"
+	"github.com/farlume/icedot/server/internal/secret"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 func main() {

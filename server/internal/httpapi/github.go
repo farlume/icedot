@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/nightlume/icedot/server/internal/oauth"
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/oauth"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 const githubCredKey = "github"

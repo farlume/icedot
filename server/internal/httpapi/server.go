@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/agent"
-	"github.com/nightlume/icedot/server/internal/files"
-	"github.com/nightlume/icedot/server/internal/oauth"
-	"github.com/nightlume/icedot/server/internal/secret"
-	"github.com/nightlume/icedot/server/internal/store"
-	"github.com/nightlume/icedot/server/internal/web"
+	"github.com/farlume/icedot/server/internal/agent"
+	"github.com/farlume/icedot/server/internal/files"
+	"github.com/farlume/icedot/server/internal/oauth"
+	"github.com/farlume/icedot/server/internal/secret"
+	"github.com/farlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/web"
 )
 
 type Server struct {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/farlume/icedot/server/internal/store"
 )
 
 func TestQuickPromptsApprovalsAndWebPWA(t *testing.T) {

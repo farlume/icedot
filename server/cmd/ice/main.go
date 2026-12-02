@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/device"
-	"github.com/nightlume/icedot/server/internal/deviceagent"
+	"github.com/farlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/deviceagent"
 )
 
 const version = device.Version

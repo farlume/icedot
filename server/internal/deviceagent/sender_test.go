@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nightlume/icedot/server/internal/device"
+	"github.com/farlume/icedot/server/internal/device"
 )
 
 func TestSenderCoalescesTextAndFlushesControlImmediately(t *testing.T) {
