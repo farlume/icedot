@@ -56,10 +56,24 @@ jobs:
           done
 
       - name: Test & build Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew :shared:jvmTest :composeApp:jvmTest :androidApp:assembleDebug
-          cp androidApp/build/outputs/apk/debug/androidApp-debug.apk \
-            "release-assets/icedot-android-${{ steps.ver.outputs.tag }}-debug.apk"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/release.keystore
+            export ANDROID_KEYSTORE_PATH=/tmp/release.keystore
+            ./gradlew :shared:jvmTest :composeApp:jvmTest :androidApp:assembleRelease
+            cp androidApp/build/outputs/apk/release/androidApp-release.apk \
+              "release-assets/icedot-android-${{ steps.ver.outputs.tag }}.apk"
+            rm -f /tmp/release.keystore
+          else
+            ./gradlew :shared:jvmTest :composeApp:jvmTest :androidApp:assembleDebug
+            cp androidApp/build/outputs/apk/debug/androidApp-debug.apk \
+              "release-assets/icedot-android-${{ steps.ver.outputs.tag }}-debug.apk"
+          fi
 
       - name: Generate checksums
         working-directory: release-assets
