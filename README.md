@@ -13,6 +13,17 @@
 [![Kotlin Multiplatform](https://img.shields.io/badge/Client-Kotlin%20Multiplatform-7F52FF?logo=kotlin&logoColor=white)](composeApp/build.gradle.kts)
 [![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20Desktop-222222)](docs/client.md)
 
+<br />
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/home.png" width="195" alt="Assistants Home" /><br /><sub><b>Assistants</b></sub></td>
+    <td align="center"><img src="docs/screenshots/chat-light.png" width="195" alt="Chat (Light)" /><br /><sub><b>Chat · Light</b></sub></td>
+    <td align="center"><img src="docs/screenshots/chat-dark.png" width="195" alt="Chat (Dark)" /><br /><sub><b>Chat · Dark</b></sub></td>
+    <td align="center"><img src="docs/screenshots/connectors.png" width="195" alt="Connectors Center" /><br /><sub><b>Connectors</b></sub></td>
+  </tr>
+</table>
+
 </div>
 
 ---
