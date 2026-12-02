@@ -10,6 +10,12 @@ import java.io.File
 @Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = Unit
 
+@Composable
+actual fun rememberOpenBrowser(): (String) -> Unit {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    return remember(uriHandler) { { url -> runCatching { uriHandler.openUri(url) } } }
+}
+
 private val extensionMimes = mapOf(
     "png" to "image/png",
     "jpg" to "image/jpeg",

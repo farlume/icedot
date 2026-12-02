@@ -34,6 +34,12 @@ import platform.posix.memcpy
 @Composable
 actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = Unit
 
+@Composable
+actual fun rememberOpenBrowser(): (String) -> Unit {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    return remember(uriHandler) { { url -> runCatching { uriHandler.openUri(url) } } }
+}
+
 @OptIn(ExperimentalForeignApi::class)
 private fun NSData.toByteArray(): ByteArray {
     val size = length.toInt()

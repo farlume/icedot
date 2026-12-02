@@ -63,6 +63,23 @@ func GitHub(clientID, clientSecret, appSlug string) *Provider {
 	return p
 }
 
+// Google returns the OAuth 2.0 provider for Google Workspace (Gmail, Calendar, Drive).
+func Google(clientID, clientSecret string) *Provider {
+	return &Provider{
+		Name:         "google",
+		Title:        "Google 全家桶",
+		AuthURL:      "https://accounts.google.com/o/oauth2/v2/auth",
+		TokenURL:     "https://oauth2.googleapis.com/token",
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		Scopes: []string{
+			"https://www.googleapis.com/auth/gmail.modify",
+			"https://www.googleapis.com/auth/calendar.events",
+			"https://www.googleapis.com/auth/drive.readonly",
+		},
+	}
+}
+
 // Figma returns the Figma provider for an OAuth app with these credentials.
 // Its tokens only go to the built-in Figma connector, which calls the REST
 // API itself.
@@ -130,6 +147,10 @@ func (p *Provider) AuthorizeURL(state, redirect, verifier string) string {
 	}
 	if len(p.Scopes) > 0 {
 		q.Set("scope", strings.Join(p.Scopes, " "))
+	}
+	if p.Name == "google" {
+		q.Set("access_type", "offline")
+		q.Set("prompt", "consent")
 	}
 	return p.AuthURL + "?" + q.Encode()
 }

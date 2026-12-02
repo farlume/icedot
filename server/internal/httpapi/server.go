@@ -37,6 +37,8 @@ type Server struct {
 	BinDir string
 	// GitHubOAuth enables browser OAuth flow for GitHub when configured.
 	GitHubOAuth *oauth.Provider
+	// GoogleOAuth enables browser OAuth flow for Google Workspace (Gmail, Calendar, Drive).
+	GoogleOAuth *oauth.Provider
 	flows       *oauth.Flows
 	mcpFlows    *mcpOAuthFlows
 	httpClient  *http.Client
@@ -140,6 +142,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /downloads/{name}", s.downloadBinary)
 
 	// Device daemon protocol (dev_ token auth)
+	mux.HandleFunc("POST /api/mcp/google", s.deviceAuth(s.googleMCP))
 	mux.HandleFunc("GET /api/device/stream", s.deviceAuth(s.deviceStream))
 	mux.HandleFunc("POST /api/device/capabilities", s.deviceAuth(s.deviceCapabilities))
 	mux.HandleFunc("POST /api/device/turns/{turn}/events", s.deviceAuth(s.deviceEvents))

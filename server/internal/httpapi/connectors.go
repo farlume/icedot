@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"sort"
@@ -189,7 +190,18 @@ func (s *Server) MCPServersForBot(ctx context.Context, userID string, connectorI
 		if c == nil {
 			c = bySlug[ref]
 		}
-		if c == nil || c.Kind != store.ConnectorKindMCPHTTP || c.URL == "" || seen[c.ID] {
+		if c == nil || c.URL == "" || seen[c.ID] {
+			continue
+		}
+		if c.Kind == "google" {
+			seen[c.ID] = true
+			out = append(out, device.MCPServerConfig{
+				Name: "google",
+				URL:  "__ICE_SERVER__/api/mcp/google",
+			})
+			continue
+		}
+		if c.Kind != store.ConnectorKindMCPHTTP {
 			continue
 		}
 		seen[c.ID] = true
@@ -566,6 +578,27 @@ func (s *Server) startConnectorOAuth(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "标识不合法")
 		return
 	}
+
+	cb := base + "/api/oauth/callback"
+	if slug == "google" {
+		if s.GoogleOAuth == nil {
+			writeError(w, http.StatusBadRequest, "oauth_unconfigured", "服务端未配置 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET，请先在 server/.env 中配置")
+			return
+		}
+		state, verifier := s.mcpFlows.Start(mcpOAuthFlow{
+			UserID:      currentUser(r).ID,
+			ConnectorID: req.ConnectorID,
+			Slug:        "google",
+			Name:        "Google 全家桶",
+			URL:         "__ICE_SERVER__/api/mcp/google",
+			Provider:    s.GoogleOAuth,
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"url": s.GoogleOAuth.AuthorizeURL(state, cb, verifier),
+		})
+		return
+	}
+
 	cleanURL, err := connectors.ValidateURL(rawURL)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -579,7 +612,6 @@ func (s *Server) startConnectorOAuth(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "oauth_discovery_failed", err.Error())
 		return
 	}
-	cb := base + "/api/oauth/callback"
 	clientID, clientSecret, err := connectors.RegisterDynamicClient(dctx, s.httpClient, meta.RegistrationURL, cb)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "oauth_register_failed", err.Error())
@@ -639,6 +671,10 @@ func (s *Server) finishMCPOAuth(w http.ResponseWriter, r *http.Request, fl mcpOA
 		return
 	}
 
+	kind := store.ConnectorKindMCPHTTP
+	if fl.Slug == "google" {
+		kind = "google"
+	}
 	var saved *store.Connector
 	if fl.ConnectorID != "" {
 		saved, err = s.store.UpdateConnector(r.Context(), fl.UserID, fl.ConnectorID, fl.Name, fl.URL, true, sealed)
@@ -648,7 +684,7 @@ func (s *Server) finishMCPOAuth(w http.ResponseWriter, r *http.Request, fl mcpOA
 		saved, err = s.store.CreateConnector(r.Context(), fl.UserID, store.ConnectorInput{
 			Slug:            fl.Slug,
 			Name:            fl.Name,
-			Kind:            store.ConnectorKindMCPHTTP,
+			Kind:            kind,
 			URL:             fl.URL,
 			SecretEncrypted: sealed,
 		})
@@ -658,19 +694,52 @@ func (s *Server) finishMCPOAuth(w http.ResponseWriter, r *http.Request, fl mcpOA
 		return
 	}
 
-	// Probe discovered tools right after authorization.
-	pctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-	defer cancel()
-	tools, perr := connectors.ProbeMCP(pctx, s.httpClient, saved.URL, cs.toHTTPHeaders())
-	lastErr := ""
-	if perr != nil {
-		lastErr = connectors.SanitizeError(perr, cs.secretValues()...)
+	var tools []string
+	var lastErr string
+	if fl.Slug == "google" {
+		tools = connectors.GoogleToolNames()
+	} else {
+		// Probe discovered tools right after authorization.
+		pctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		var perr error
+		tools, perr = connectors.ProbeMCP(pctx, s.httpClient, saved.URL, cs.toHTTPHeaders())
+		if perr != nil {
+			lastErr = connectors.SanitizeError(perr, cs.secretValues()...)
+		}
 	}
 	_, _ = s.store.UpdateConnectorProbe(r.Context(), fl.UserID, saved.ID, tools, lastErr)
 
 	text := "回到 Ice 即可为个人助理启用该连接器。"
-	if perr == nil && len(tools) > 0 {
+	if lastErr == "" && len(tools) > 0 {
 		text = fmt.Sprintf("已发现 %d 个可用工具，回到 Ice 即可为个人助理启用。", len(tools))
 	}
 	oauthPage(w, http.StatusOK, page{OK: true, Title: "已连接 " + fl.Name, Text: text})
+}
+
+func (s *Server) googleMCP(w http.ResponseWriter, r *http.Request) {
+	uid := currentDevice(r).UserID
+	c, err := s.store.Connector(r.Context(), uid, "google")
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "尚未连接 Google 全家桶")
+		return
+	}
+	cs := s.refreshConnectorOAuthIfNeeded(r.Context(), uid, c)
+	if cs.OAuth == nil || cs.OAuth.Token.Access == "" {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Google 授权已失效，请重新连接")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "读取请求失败")
+		return
+	}
+	out, err := connectors.ServeGoogleMCP(r.Context(), s.httpClient, cs.OAuth.Token.Access, raw)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(out)
 }

@@ -60,6 +60,7 @@ go run ./cmd/ice-server
 | `ICE_SECRET_KEY` | auto-generated | 32-byte base64 AES-256-GCM key for encrypting stored GitHub tokens and assistant env vars; auto-generated at `$ICE_DATA_DIR/secret.key` if unset (fallback: `ICEDOT_SECRET_KEY`) |
 | `PUBLIC_URL` | empty | Public base URL used by `/install.sh`, `/install.ps1`, and GitHub OAuth callbacks (inferred from trusted proxy / `Host` header when empty) |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` / `GITHUB_APP_SLUG` | empty | Optional GitHub App / OAuth App credentials; when unset, users can still connect GitHub with a Personal Access Token |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | Optional Google Workspace OAuth 2.0 Web Client (Gmail, Calendar, Drive); callback URL: `$PUBLIC_URL/api/oauth/callback` |
 | `DEVICE_TURN_TIMEOUT` | `1h` | Wall-clock limit for a single assistant turn |
 | `SETUP_TIMEOUT` | `15m` | Wall-clock limit for workspace cloning and init scripts |
 | `SHUTDOWN_GRACE` | `2m` | Grace period on `SIGTERM` so in-flight turns finish cleanly |

@@ -106,6 +106,10 @@ func run(log *slog.Logger) error {
 		api.GitHubOAuth = oauth.GitHub(cfg.GitHubClientID, cfg.GitHubSecret, cfg.GitHubAppSlug)
 		log.Info("github oauth enabled", "app_slug", cfg.GitHubAppSlug)
 	}
+	if cfg.GoogleClientID != "" && cfg.GoogleSecret != "" {
+		api.GoogleOAuth = oauth.Google(cfg.GoogleClientID, cfg.GoogleSecret)
+		log.Info("google workspace oauth enabled")
+	}
 	log.Info("ice-server starting", "addr", cfg.Addr, "data_dir", cfg.DataDir, "bin_dir", cfg.BinDir, "registration", cfg.Registration)
 
 	srv := &http.Server{

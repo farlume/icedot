@@ -42,3 +42,7 @@ expect fun rememberFileActions(): FileActions
 /** 返回一个将纯文本写入系统剪贴板的函数（全平台无弃用告警实现）。 */
 @Composable
 expect fun rememberCopyToClipboard(): (String) -> Unit
+
+/** 打开外部浏览器（Android 优先使用 Chrome / Edge / Firefox，避免国产老旧内置浏览器拦截 OAuth）。 */
+@Composable
+expect fun rememberOpenBrowser(): (String) -> Unit

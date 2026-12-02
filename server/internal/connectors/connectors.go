@@ -62,6 +62,17 @@ func Presets() []Preset {
 			DocsURL:     "https://context7.com",
 		},
 		{
+			Slug:          "google",
+			Name:          "Google 全家桶",
+			Description:   "连接 Gmail 邮件、Google 日历与 Google Drive 云盘",
+			Kind:          "google",
+			DefaultURL:    "__ICE_SERVER__/api/mcp/google",
+			AuthHint:      "使用 Google 账号一键浏览器授权（需服务端配置 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET）",
+			NeedsAuth:     true,
+			SupportsOAuth: true,
+			DocsURL:       "https://console.cloud.google.com/apis/credentials",
+		},
+		{
 			Slug:          "notion",
 			Name:          "Notion",
 			Description:   "读写你的 Notion 笔记、文档与数据库",

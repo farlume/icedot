@@ -190,7 +190,7 @@ fun ConnectorsScreen(app: AppController, showBackButton: Boolean = true) {
 
             // 推荐预设目录
             val existingSlugs = app.connectors.map { it.slug }.toSet()
-            val mcpPresets = app.connectorPresets.filter { it.kind == "mcp_http" }
+            val mcpPresets = app.connectorPresets.filter { it.kind == "mcp_http" || it.kind == "google" }
             if (mcpPresets.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("常用连接器预设", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
@@ -370,9 +370,9 @@ private fun ConnectorCard(
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    connector.url,
+                    if (connector.kind == "google") "Gmail · Google 日历 · Google Drive（内置）" else connector.url,
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = if (connector.kind == "google") FontFamily.Default else FontFamily.Monospace,
                     color = Palette.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -464,8 +464,10 @@ private fun ConnectorEditorSheet(
     var testOnSave by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var authorizing by remember { mutableStateOf(false) }
+    var pendingAuthUrl by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    val uriHandler = LocalUriHandler.current
+    val openBrowser = rememberOpenBrowser()
+    val copyToClipboard = rememberCopyToClipboard()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -498,11 +500,13 @@ private fun ConnectorEditorSheet(
                 Text(preset.authHint, fontSize = 12.sp, color = Palette.Muted)
             }
 
-            RoundField(value = name, onValueChange = { name = it; error = null }, placeholder = "名称，如 Notion / 内部知识库")
-            if (!isEdit) {
-                RoundField(value = slug, onValueChange = { slug = it; error = null }, placeholder = "英文标识（可选，如 notion）")
+            if (preset?.kind != "google") {
+                RoundField(value = name, onValueChange = { name = it; error = null }, placeholder = "名称，如 Notion / 内部知识库")
+                if (!isEdit) {
+                    RoundField(value = slug, onValueChange = { slug = it; error = null }, placeholder = "英文标识（可选，如 notion）")
+                }
+                RoundField(value = url, onValueChange = { url = it; error = null }, placeholder = "远程 MCP 地址，如 https://mcp.example.com/mcp")
             }
-            RoundField(value = url, onValueChange = { url = it; error = null }, placeholder = "远程 MCP 地址，如 https://mcp.example.com/mcp")
 
             // 一键 OAuth 2.0 浏览器授权（无需手动填写密钥）
             Button(
@@ -520,9 +524,9 @@ private fun ConnectorEditorSheet(
                                     url = url.trim(),
                                 ),
                             )
-                            runCatching { uriHandler.openUri(authUrl) }
-                            app.toast = "请在浏览器中完成授权，返回后自动刷新"
-                            onDismiss()
+                            pendingAuthUrl = authUrl
+                            openBrowser(authUrl)
+                            app.toast = "已在浏览器打开授权页，完成后返回即可"
                         } catch (e: ApiException) {
                             error = e.userMessage()
                             showManualToken = true
@@ -540,6 +544,18 @@ private fun ConnectorEditorSheet(
                     CircularProgressIndicator(Modifier.size(18.dp), color = Palette.OnInk, strokeWidth = 2.dp)
                 } else {
                     Text("浏览器一键 OAuth 授权（免密钥）", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            pendingAuthUrl?.let { urlToCopy ->
+                TextButton(
+                    onClick = {
+                        copyToClipboard(urlToCopy)
+                        app.toast = "已复制授权链接，可粘贴到 Chrome 或电脑浏览器完成"
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Text("浏览器不兼容？点此复制授权链接", fontSize = 12.sp, color = Palette.Accent)
                 }
             }
 

@@ -369,7 +369,7 @@ func (a *Agent) runTurn(req device.TurnRequest) {
 			send.send(device.Event{Type: device.EvResult, IsError: true, Text: "本机未找到 codex 命令，请先安装 OpenAI Codex CLI 并确保它在 PATH 中"})
 			return
 		}
-		codexExtra := append(device.CodexMCPArgs(a.Self, a.ConfigPath, req.TurnID), device.CodexRemoteMCPArgs(req.MCPServers)...)
+		codexExtra := append(device.CodexMCPArgs(a.Self, a.ConfigPath, req.TurnID), device.CodexRemoteMCPArgs(a.resolveMCPServers(req.MCPServers))...)
 		codexExtra = append(codexExtra, a.Cfg.CodexArgs...)
 		args = device.CodexArgs(req, permMode, codexExtra)
 		fullPrompt := prompt
@@ -406,7 +406,7 @@ func (a *Agent) runTurn(req device.TurnRequest) {
 		if inbox != "" {
 			addDirs = []string{inbox}
 		}
-		mcpConfig := a.writeMCPConfig(req.TurnID, req.MCPServers)
+		mcpConfig := a.writeMCPConfig(req.TurnID, a.resolveMCPServers(req.MCPServers))
 		if mcpConfig != "" {
 			defer os.Remove(mcpConfig)
 		}
@@ -475,6 +475,29 @@ func (a *Agent) runTurn(req device.TurnRequest) {
 		send.send(device.Event{Type: device.EvResult, IsError: true, Text: msg})
 	}
 	a.Log.Info("turn finished", "turn", req.TurnID, "provider", provider, "err", werr)
+}
+
+func (a *Agent) resolveMCPServers(in []device.MCPServerConfig) []device.MCPServerConfig {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]device.MCPServerConfig, 0, len(in))
+	for _, s := range in {
+		if strings.HasPrefix(s.URL, "__ICE_SERVER__") {
+			hdrs := map[string]string{"Authorization": "Bearer " + a.Cfg.Token}
+			for k, v := range s.Headers {
+				hdrs[k] = v
+			}
+			out = append(out, device.MCPServerConfig{
+				Name:    s.Name,
+				URL:     strings.TrimRight(a.Cfg.Server, "/") + strings.TrimPrefix(s.URL, "__ICE_SERVER__"),
+				Headers: hdrs,
+			})
+		} else {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (a *Agent) writeMCPConfig(turnID string, remote []device.MCPServerConfig) string {

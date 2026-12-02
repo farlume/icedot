@@ -19,6 +19,37 @@ actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
 }
 
 @Composable
+actual fun rememberOpenBrowser(): (String) -> Unit {
+    val context = LocalContext.current
+    return remember(context) {
+        { url ->
+            val uri = android.net.Uri.parse(url)
+            val preferred = listOf(
+                "com.android.chrome",
+                "com.microsoft.emmx",
+                "org.mozilla.firefox",
+                "com.brave.browser",
+            )
+            var launched = false
+            for (pkg in preferred) {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+                    .setPackage(pkg)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (runCatching { context.startActivity(intent) }.isSuccess) {
+                    launched = true
+                    break
+                }
+            }
+            if (!launched) {
+                val fallback = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(fallback) }
+            }
+        }
+    }
+}
+
+@Composable
 actual fun rememberImagePicker(onPicked: (PickedImage) -> Unit): () -> Unit {
     val context = LocalContext.current
     val callback = rememberUpdatedState(onPicked)

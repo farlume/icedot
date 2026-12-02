@@ -22,6 +22,8 @@ type Config struct {
 	GitHubClientID    string        // GITHUB_CLIENT_ID: optional GitHub App / OAuth App
 	GitHubSecret      string        // GITHUB_CLIENT_SECRET
 	GitHubAppSlug     string        // GITHUB_APP_SLUG
+	GoogleClientID    string        // GOOGLE_CLIENT_ID: optional Google Workspace OAuth 2.0 Client
+	GoogleSecret      string        // GOOGLE_CLIENT_SECRET
 
 	BackupDir      string        // BACKUP_DIR: where snapshots go; default <data>/backups
 	BackupInterval time.Duration // BACKUP_INTERVAL: default 24h; "off" disables
@@ -42,6 +44,8 @@ func FromEnv() Config {
 		GitHubClientID:    os.Getenv("GITHUB_CLIENT_ID"),
 		GitHubSecret:      os.Getenv("GITHUB_CLIENT_SECRET"),
 		GitHubAppSlug:     os.Getenv("GITHUB_APP_SLUG"),
+		GoogleClientID:    os.Getenv("GOOGLE_CLIENT_ID"),
+		GoogleSecret:      os.Getenv("GOOGLE_CLIENT_SECRET"),
 	}
 	c.BackupDir = env("BACKUP_DIR", strings.TrimRight(c.DataDir, "/")+"/backups")
 	c.BackupInterval = envDuration("BACKUP_INTERVAL", 24*time.Hour)
