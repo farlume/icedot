@@ -246,6 +246,10 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		oauthPage(w, http.StatusOK, page{OK: true, Title: "已设置好", Text: "可访问的仓库已更新，回到 Ice 继续吧。"})
 		return
 	}
+	if mf, ok := s.mcpFlows.Take(state); ok {
+		s.finishMCPOAuth(w, r, mf)
+		return
+	}
 	fl, ok := s.flows.Take(state)
 	if !ok {
 		oauthPage(w, http.StatusBadRequest, page{Title: "链接已失效", Text: "这个授权链接已经用过或过期了，请回到 Ice 重新点击连接。"})

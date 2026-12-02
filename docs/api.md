@@ -85,6 +85,7 @@ Chat SSE events: `user_message`, `queued`, `assistant_start`, `text_delta`, `too
 |---|---|---|
 | `GET` | `/api/connectors` | List user's configured remote MCP connectors (with discovered tools, never plaintext secrets) and built-in presets |
 | `POST` | `/api/connectors` | Create a remote MCP connector `{ slug?, name, url, token?, headers?, test? }` (encrypted with AES-256-GCM) |
+| `POST` | `/api/connectors/oauth/start` | Start MCP OAuth 2.1 browser flow (RFC 9728 / RFC 8414 discovery + RFC 7591 DCR + PKCE) → `{ url }` |
 | `PUT` | `/api/connectors/{id}` | Update connector name, URL, or encrypted credentials (`clear_secret` to clear) |
 | `POST` | `/api/connectors/{id}/test` | Run Streamable HTTP MCP handshake (`initialize` + `tools/list`) and persist discovered tools |
 | `DELETE` | `/api/connectors/{id}` | Delete a connector and its encrypted credentials |

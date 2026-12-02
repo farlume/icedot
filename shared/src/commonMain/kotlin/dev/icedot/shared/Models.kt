@@ -177,6 +177,7 @@ data class ConnectorPreset(
     @SerialName("default_url") val defaultUrl: String = "",
     @SerialName("auth_hint") val authHint: String = "",
     @SerialName("needs_auth") val needsAuth: Boolean = false,
+    @SerialName("supports_oauth") val supportsOAuth: Boolean = false,
     @SerialName("docs_url") val docsUrl: String = "",
 )
 
@@ -204,6 +205,17 @@ data class ConnectorTestResponse(
     val error: String = "",
     val connector: Connector? = null,
 )
+
+@Serializable
+data class ConnectorOAuthStartRequest(
+    @SerialName("connector_id") val connectorId: String = "",
+    val slug: String = "",
+    val name: String = "",
+    val url: String = "",
+)
+
+@Serializable
+internal data class ConnectorOAuthStartResponse(val url: String = "")
 
 // ---- Agents (Bots) ----
 

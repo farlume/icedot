@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Connectors Center & MCP OAuth 2.1**: Manage built-in presets (GitHub, DeepWiki, Context7, Notion, Linear, Amap) and custom Streamable HTTP MCP servers with one-click browser OAuth 2.1 (RFC 9728/8414 discovery + RFC 7591 DCR + PKCE + auto-refresh), encrypted credential storage, per-assistant binding, and automatic injection into Claude Code / Codex.
+- **Cleaner Mobile UI**: Streamlined the "Me" tab device cards and Home assistant list into compact, distraction-free layouts.
+
 ### Planned
-- Pluggable Connectors framework for integrating external apps, services, and remote MCP servers.
+- More native personal productivity connectors (calendars, notes, messaging).
 - Native mobile Keychain (iOS) and EncryptedSharedPreferences (Android) token storage.
 
 ## [0.2.0] - 2026-12-02

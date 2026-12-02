@@ -356,6 +356,14 @@ class IcedotApi(
     suspend fun deleteConnector(id: String) =
         callUnit { http.delete(url("/api/connectors/$id")) { auth() } }
 
+    suspend fun startConnectorOAuth(req: ConnectorOAuthStartRequest): String =
+        call(ConnectorOAuthStartResponse.serializer()) {
+            http.post(url("/api/connectors/oauth/start")) {
+                auth()
+                jsonBody(ConnectorOAuthStartRequest.serializer(), req)
+            }
+        }.url
+
     suspend fun markRead(botId: String) = callUnit { http.post(url("/api/bots/$botId/read")) { auth() } }
 
     suspend fun searchInBot(botId: String, q: String): List<Message> = call(MessagesResponse.serializer()) {

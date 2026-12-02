@@ -127,9 +127,10 @@ Icedot is designed to grow into a unified personal assistant connected to the to
   - [x] Multi-session conversation threads, full-text search, and smooth streaming UI
   - [x] Scheduled automations (Cron, interval, one-shot) & background notifications
   - [x] Built-in **GitHub Connector** (OAuth / PAT, repo browsing, auto-clone & workspace init logs)
+  - [x] **Pluggable Remote MCP Connectors** — built-in presets (DeepWiki, Context7, Notion, Linear, Amap) + custom Streamable HTTP MCP servers with one-click **MCP OAuth 2.1** (PKCE + Dynamic Client Registration + auto-refresh) and per-assistant enablement
   - [x] Bidirectional image & file delivery (including MCP `send_file`)
 - **Planned Next**
-  - [ ] **Pluggable Connectors** — connect third-party services (calendars, notes, issue trackers, messaging, web tools, and remote MCP servers) with per-assistant enablement and encrypted credential storage
+  - [ ] **More Native Connectors** — deeper calendar, notes, messaging, and workflow integrations
   - [ ] **Interactive Approval & Permission Cards** — finer-grained approval prompts from your phone for sensitive actions
   - [ ] **Enhanced Mobile Security** — native Keychain (iOS) and EncryptedSharedPreferences (Android) token storage
   - [ ] **Richer Multimodal Experience** — voice input and richer attachment previews

@@ -38,6 +38,7 @@ type Server struct {
 	// GitHubOAuth enables browser OAuth flow for GitHub when configured.
 	GitHubOAuth *oauth.Provider
 	flows       *oauth.Flows
+	mcpFlows    *mcpOAuthFlows
 	httpClient  *http.Client
 }
 
@@ -52,6 +53,7 @@ func New(st *store.Store, fs *files.Service, r *agent.Runner, box *secret.Box, l
 		events:     newUserEventHub(),
 		startedAt:  time.Now(),
 		flows:      oauth.NewFlows(),
+		mcpFlows:   newMCPOAuthFlows(),
 		httpClient: &http.Client{Timeout: 20 * time.Second},
 	}
 }
@@ -106,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	// GitHub & Connectors
 	mux.HandleFunc("GET /api/connectors", s.auth(s.listConnectors))
 	mux.HandleFunc("POST /api/connectors", s.auth(s.createConnector))
+	mux.HandleFunc("POST /api/connectors/oauth/start", s.auth(s.startConnectorOAuth))
 	mux.HandleFunc("PUT /api/connectors/{id}", s.auth(s.updateConnector))
 	mux.HandleFunc("POST /api/connectors/{id}/test", s.auth(s.testConnector))
 	mux.HandleFunc("DELETE /api/connectors/{id}", s.auth(s.deleteConnector))

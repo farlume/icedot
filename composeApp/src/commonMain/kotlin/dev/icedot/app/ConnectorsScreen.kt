@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -64,9 +65,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.icedot.shared.ApiException
 import dev.icedot.shared.Connector
 import dev.icedot.shared.ConnectorDraft
+import dev.icedot.shared.ConnectorOAuthStartRequest
 import dev.icedot.shared.ConnectorPreset
 import dev.icedot.shared.userMessage
 import kotlinx.coroutines.launch
@@ -84,6 +88,9 @@ fun ConnectorsScreen(app: AppController, showBackButton: Boolean = true) {
     LaunchedEffect(Unit) {
         app.refreshConnectors(silent = app.connectors.isNotEmpty() || app.connectorPresets.isNotEmpty())
         app.refreshGitHub(silent = true)
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        app.refreshConnectors(silent = true)
     }
 
     Column(
@@ -205,7 +212,18 @@ fun ConnectorsScreen(app: AppController, showBackButton: Boolean = true) {
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(preset.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Ink)
-                                        if (!preset.needsAuth) {
+                                        if (preset.supportsOAuth) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "一键授权",
+                                                fontSize = 10.sp,
+                                                color = Palette.Accent,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(Palette.Accent.copy(alpha = 0.12f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        } else if (!preset.needsAuth) {
                                             Spacer(Modifier.width(6.dp))
                                             Text(
                                                 "免密钥",
@@ -442,9 +460,12 @@ private fun ConnectorEditorSheet(
     var token by remember(existing, preset) { mutableStateOf("") }
     var tokenVisible by remember { mutableStateOf(false) }
     var clearSecret by remember { mutableStateOf(false) }
+    var showManualToken by remember(existing, preset) { mutableStateOf(preset?.supportsOAuth != true) }
     var testOnSave by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
+    var authorizing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val uriHandler = LocalUriHandler.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -482,74 +503,127 @@ private fun ConnectorEditorSheet(
                 RoundField(value = slug, onValueChange = { slug = it; error = null }, placeholder = "英文标识（可选，如 notion）")
             }
             RoundField(value = url, onValueChange = { url = it; error = null }, placeholder = "远程 MCP 地址，如 https://mcp.example.com/mcp")
-            RoundField(
-                value = token,
-                onValueChange = { token = it; clearSecret = false; error = null },
-                placeholder = if (isEdit && existing?.hasSecret == true) "Bearer Token（留空保持原凭据不变）" else "Bearer Token / API Key（可选）",
-                visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                trailing = {
-                    IconButton(onClick = { tokenVisible = !tokenVisible }, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            if (tokenVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            null,
-                            tint = Palette.Muted,
-                            modifier = Modifier.size(18.dp),
-                        )
+
+            // 一键 OAuth 2.0 浏览器授权（无需手动填写密钥）
+            Button(
+                onClick = {
+                    if (authorizing || saving) return@Button
+                    authorizing = true
+                    error = null
+                    scope.launch {
+                        try {
+                            val authUrl = app.api.startConnectorOAuth(
+                                ConnectorOAuthStartRequest(
+                                    connectorId = existing?.id.orEmpty(),
+                                    slug = slug.trim(),
+                                    name = name.trim(),
+                                    url = url.trim(),
+                                ),
+                            )
+                            runCatching { uriHandler.openUri(authUrl) }
+                            app.toast = "请在浏览器中完成授权，返回后自动刷新"
+                            onDismiss()
+                        } catch (e: ApiException) {
+                            error = e.userMessage()
+                            showManualToken = true
+                        } finally {
+                            authorizing = false
+                        }
                     }
                 },
-            )
+                enabled = name.isNotBlank() && url.isNotBlank() && !authorizing && !saving,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent, contentColor = Palette.OnInk),
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+            ) {
+                if (authorizing) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = Palette.OnInk, strokeWidth = 2.dp)
+                } else {
+                    Text("浏览器一键 OAuth 授权（免密钥）", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
 
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("保存时自动测试连通性并拉取工具", fontSize = 13.sp, color = Palette.Ink, modifier = Modifier.weight(1f))
-                Switch(checked = testOnSave, onCheckedChange = { testOnSave = it })
+            if (!showManualToken) {
+                TextButton(
+                    onClick = { showManualToken = true },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
+                    Text("或手动填写 Token / 免鉴权直连", fontSize = 12.sp, color = Palette.Muted)
+                }
+            }
+
+            if (showManualToken) {
+                RoundField(
+                    value = token,
+                    onValueChange = { token = it; clearSecret = false; error = null },
+                    placeholder = if (isEdit && existing?.hasSecret == true) "Bearer Token（留空保持原凭据不变）" else "Bearer Token / API Key（可选）",
+                    visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailing = {
+                        IconButton(onClick = { tokenVisible = !tokenVisible }, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                if (tokenVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                null,
+                                tint = Palette.Muted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    },
+                )
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("保存时自动测试连通性并拉取工具", fontSize = 13.sp, color = Palette.Ink, modifier = Modifier.weight(1f))
+                    Switch(checked = testOnSave, onCheckedChange = { testOnSave = it })
+                }
             }
 
             if (error != null) {
                 Text(error!!, fontSize = 12.sp, color = Palette.Danger)
             }
 
-            Button(
-                onClick = {
-                    if (saving) return@Button
-                    saving = true
-                    error = null
-                    scope.launch {
-                        try {
-                            val draft = ConnectorDraft(
-                                slug = slug.trim(),
-                                name = name.trim(),
-                                url = url.trim(),
-                                token = token.trim(),
-                                clearSecret = clearSecret,
-                                test = testOnSave,
-                            )
-                            val saved = if (isEdit) {
-                                app.api.updateConnector(existing!!.id, draft)
-                            } else {
-                                app.api.createConnector(draft)
+            if (showManualToken) {
+                Button(
+                    onClick = {
+                        if (saving || authorizing) return@Button
+                        saving = true
+                        error = null
+                        scope.launch {
+                            try {
+                                val draft = ConnectorDraft(
+                                    slug = slug.trim(),
+                                    name = name.trim(),
+                                    url = url.trim(),
+                                    token = token.trim(),
+                                    clearSecret = clearSecret,
+                                    test = testOnSave,
+                                )
+                                val saved = if (isEdit) {
+                                    app.api.updateConnector(existing!!.id, draft)
+                                } else {
+                                    app.api.createConnector(draft)
+                                }
+                                app.toast = when {
+                                    saved.lastError.isNotBlank() -> "已保存，但连通性测试失败：${saved.lastError}"
+                                    saved.tools.isNotEmpty() -> "连接器已保存 · 发现 ${saved.tools.size} 个工具"
+                                    else -> "连接器已保存"
+                                }
+                                onSaved(saved)
+                            } catch (e: ApiException) {
+                                error = e.userMessage()
+                            } finally {
+                                saving = false
                             }
-                            app.toast = when {
-                                saved.lastError.isNotBlank() -> "已保存，但连通性测试失败：${saved.lastError}"
-                                saved.tools.isNotEmpty() -> "连接器已保存 · 发现 ${saved.tools.size} 个工具"
-                                else -> "连接器已保存"
-                            }
-                            onSaved(saved)
-                        } catch (e: ApiException) {
-                            error = e.userMessage()
-                        } finally {
-                            saving = false
                         }
+                    },
+                    enabled = name.isNotBlank() && url.isNotBlank() && !saving && !authorizing,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.Ink, contentColor = Palette.OnInk),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    if (saving) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = Palette.OnInk, strokeWidth = 2.dp)
+                    } else {
+                        Text(if (isEdit) "保存修改" else "保存并添加", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
-                },
-                enabled = name.isNotBlank() && url.isNotBlank() && !saving,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Palette.Ink, contentColor = Palette.OnInk),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-            ) {
-                if (saving) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = Palette.OnInk, strokeWidth = 2.dp)
-                } else {
-                    Text(if (isEdit) "保存修改" else "保存并添加", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

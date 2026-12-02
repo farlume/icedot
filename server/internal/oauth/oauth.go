@@ -160,7 +160,9 @@ var ErrRevoked = errors.New("授权已失效")
 func (p *Provider) token(ctx context.Context, hc *http.Client, endpoint string, form url.Values) (Token, error) {
 	if !p.BasicAuth {
 		form.Set("client_id", p.ClientID)
-		form.Set("client_secret", p.ClientSecret)
+		if p.ClientSecret != "" {
+			form.Set("client_secret", p.ClientSecret)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {

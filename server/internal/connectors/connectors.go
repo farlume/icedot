@@ -17,27 +17,29 @@ import (
 
 // Preset describes a recommended connector template shown in the App.
 type Preset struct {
-	Slug        string `json:"slug"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Kind        string `json:"kind"` // "github" | "mcp_http"
-	DefaultURL  string `json:"default_url,omitempty"`
-	AuthHint    string `json:"auth_hint,omitempty"`
-	NeedsAuth   bool   `json:"needs_auth"`
-	DocsURL     string `json:"docs_url,omitempty"`
+	Slug          string `json:"slug"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	Kind          string `json:"kind"` // "github" | "mcp_http"
+	DefaultURL    string `json:"default_url,omitempty"`
+	AuthHint      string `json:"auth_hint,omitempty"`
+	NeedsAuth     bool   `json:"needs_auth"`
+	SupportsOAuth bool   `json:"supports_oauth"`
+	DocsURL       string `json:"docs_url,omitempty"`
 }
 
 // Presets returns the built-in connector catalog.
 func Presets() []Preset {
 	return []Preset{
 		{
-			Slug:        "github",
-			Name:        "GitHub",
-			Description: "连接 GitHub 账号，浏览仓库并在创建助理时自动克隆工作区",
-			Kind:        "github",
-			AuthHint:    "支持浏览器 OAuth 或 Personal Access Token",
-			NeedsAuth:   true,
-			DocsURL:     "https://github.com/settings/tokens",
+			Slug:          "github",
+			Name:          "GitHub",
+			Description:   "连接 GitHub 账号，浏览仓库并在创建助理时自动克隆工作区",
+			Kind:          "github",
+			AuthHint:      "支持浏览器 OAuth 或 Personal Access Token",
+			NeedsAuth:     true,
+			SupportsOAuth: true,
+			DocsURL:       "https://github.com/settings/tokens",
 		},
 		{
 			Slug:        "deepwiki",
@@ -60,24 +62,26 @@ func Presets() []Preset {
 			DocsURL:     "https://context7.com",
 		},
 		{
-			Slug:        "notion",
-			Name:        "Notion",
-			Description: "读写你的 Notion 笔记、文档与数据库",
-			Kind:        "mcp_http",
-			DefaultURL:  "https://mcp.notion.com/mcp",
-			AuthHint:    "填写 Notion MCP Token（Bearer Token）",
-			NeedsAuth:   true,
-			DocsURL:     "https://developers.notion.com/docs/mcp",
+			Slug:          "notion",
+			Name:          "Notion",
+			Description:   "读写你的 Notion 笔记、文档与数据库",
+			Kind:          "mcp_http",
+			DefaultURL:    "https://mcp.notion.com/mcp",
+			AuthHint:      "支持浏览器一键 OAuth 授权，无需手动获取密钥",
+			NeedsAuth:     true,
+			SupportsOAuth: true,
+			DocsURL:       "https://developers.notion.com/docs/mcp",
 		},
 		{
-			Slug:        "linear",
-			Name:        "Linear",
-			Description: "查询、创建与更新 Linear Issue 与项目进度",
-			Kind:        "mcp_http",
-			DefaultURL:  "https://mcp.linear.app/mcp",
-			AuthHint:    "填写 Linear API Key（Bearer Token）",
-			NeedsAuth:   true,
-			DocsURL:     "https://linear.app/docs/mcp",
+			Slug:          "linear",
+			Name:          "Linear",
+			Description:   "查询、创建与更新 Linear Issue 与项目进度",
+			Kind:          "mcp_http",
+			DefaultURL:    "https://mcp.linear.app/mcp",
+			AuthHint:      "支持浏览器一键 OAuth 授权，无需手动获取密钥",
+			NeedsAuth:     true,
+			SupportsOAuth: true,
+			DocsURL:       "https://linear.app/docs/mcp",
 		},
 		{
 			Slug:        "amap",
