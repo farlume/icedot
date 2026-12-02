@@ -46,3 +46,7 @@ expect fun rememberCopyToClipboard(): (String) -> Unit
 /** 打开外部浏览器（Android 优先使用 Chrome / Edge / Firefox，避免国产老旧内置浏览器拦截 OAuth）。 */
 @Composable
 expect fun rememberOpenBrowser(): (String) -> Unit
+
+/** 语音输入（系统语音转文字）；当前平台不支持时返回 null。 */
+@Composable
+expect fun rememberVoiceInput(onResult: (String) -> Unit, onError: (String) -> Unit): (() -> Unit)?

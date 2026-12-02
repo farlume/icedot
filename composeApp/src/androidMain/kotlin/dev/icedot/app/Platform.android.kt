@@ -50,6 +50,37 @@ actual fun rememberOpenBrowser(): (String) -> Unit {
 }
 
 @Composable
+actual fun rememberVoiceInput(onResult: (String) -> Unit, onError: (String) -> Unit): (() -> Unit)? {
+    val resultCb = rememberUpdatedState(onResult)
+    val errorCb = rememberUpdatedState(onError)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_OK) {
+            val text = res.data
+                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!text.isNullOrEmpty()) {
+                resultCb.value(text)
+            }
+        }
+    }
+    return remember(launcher) {
+        {
+            val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                )
+                putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "请说出你的指令…")
+            }
+            runCatching { launcher.launch(intent) }.onFailure {
+                errorCb.value("当前设备未安装系统语音识别服务")
+            }
+        }
+    }
+}
+
+@Composable
 actual fun rememberImagePicker(onPicked: (PickedImage) -> Unit): () -> Unit {
     val context = LocalContext.current
     val callback = rememberUpdatedState(onPicked)

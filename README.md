@@ -124,11 +124,12 @@ Icedot is designed to grow into a unified personal assistant connected to the to
 - **Available Now**
   - [x] Multi-device pairing & live online status (macOS / Linux / Windows)
   - [x] Multiple local engines: Claude Code, Codex, and Pi
-  - [x] Multi-session conversation threads, full-text search, and smooth streaming UI
+  - [x] Multi-session conversation threads, cross-session **Long-Term Memory**, full-text search, Android voice input, and smooth streaming UI
   - [x] Scheduled automations (Cron, interval, one-shot) & background notifications
-  - [x] Built-in **GitHub Connector** (OAuth / PAT, repo browsing, auto-clone & workspace init logs)
+  - [x] Built-in **GitHub** & **Google Workspace** (Gmail, Calendar, Drive) connectors
   - [x] **Pluggable Remote MCP Connectors** — built-in presets (DeepWiki, Context7, Notion, Linear, Amap) + custom Streamable HTTP MCP servers with one-click **MCP OAuth 2.1** (PKCE + Dynamic Client Registration + auto-refresh) and per-assistant enablement
   - [x] Bidirectional image & file delivery (including MCP `send_file`)
+  - [x] Multi-arch GHCR Docker images (`linux/amd64`, `linux/arm64`)
 - **Planned Next**
   - [ ] **More Native Connectors** — deeper calendar, notes, messaging, and workflow integrations
   - [ ] **Interactive Approval & Permission Cards** — finer-grained approval prompts from your phone for sensitive actions

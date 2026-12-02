@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -585,6 +586,7 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
                 offline = deviceOffline,
                 onPick = pick,
                 onPickFile = pickFile,
+                onToast = { app.toast = it },
             )
         }
 
@@ -1189,9 +1191,17 @@ private fun InputBar(
     offline: Boolean,
     onPick: () -> Unit,
     onPickFile: () -> Unit,
+    onToast: (String) -> Unit = {},
 ) {
     var attachMenu by remember { mutableStateOf(false) }
     val canSendNow = chat.canSend && !offline
+    val voiceInput = rememberVoiceInput(
+        onResult = { spoken ->
+            val next = if (chat.input.isBlank()) spoken else "${chat.input.trimEnd()} $spoken"
+            chat.updateInput(next)
+        },
+        onError = onToast,
+    )
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         if (chat.pending.isNotEmpty() || chat.uploading) {
@@ -1292,6 +1302,8 @@ private fun InputBar(
             )
             if (chat.active && !canSendNow) {
                 RoundIcon(Icons.Outlined.Stop, "停止", Palette.Ink, Palette.OnInk) { chat.stop() }
+            } else if (!canSendNow && !offline && voiceInput != null) {
+                RoundIcon(Icons.Outlined.Mic, "语音输入", Palette.Chip, Palette.Ink) { voiceInput() }
             } else {
                 RoundIcon(
                     Icons.Outlined.ArrowUpward,

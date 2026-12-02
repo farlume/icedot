@@ -44,6 +44,9 @@ Common error codes: `invalid_request`, `unauthorized`, `invalid_credentials`, `u
 | `DELETE` | `/api/bots/{id}` | Delete assistant and its sessions/messages |
 | `GET` | `/api/bots/{id}/env` | List decrypted environment variable keys/values for editing |
 | `GET` | `/api/bots/{id}/git-status` | Live `git status` RPC on the assistant's device workspace |
+| `GET` | `/api/bots/{id}/memories` | List cross-session long-term memories for an assistant |
+| `POST` | `/api/bots/{id}/memories` | Add a long-term memory `{ content }` (auto-injected into turns) |
+| `DELETE` | `/api/bots/{id}/memories/{mid}` | Delete a long-term memory |
 | `POST` | `/api/bots/{id}/setup` | Trigger workspace clone + `init_script` execution on the device |
 | `GET` | `/api/bots/{id}/setup/stream` | SSE stream of live workspace setup logs (`setup_start`, `setup_log`, `setup_done`) |
 | `GET` | `/api/bots/{id}/sessions` | List conversation threads + `active_session_id` |
@@ -125,6 +128,7 @@ Chat SSE events: `user_message`, `queued`, `assistant_start`, `text_delta`, `too
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/device/stream` | Long-lived SSE channel delivering `turn`, `stop`, `probe`, `setup`, `list_dirs`, `get_logs`, `git_status` |
+| `POST` | `/api/mcp/google` | Built-in Streamable HTTP MCP endpoint for Google Workspace (Gmail, Calendar, Drive) |
 | `POST` | `/api/device/capabilities` | Report OS/host info and detected local engines & models |
 | `POST` | `/api/device/turns/{turn}/events` | Deliver batched turn events (`session`, `text`, `tool_begin`, `tool_call`, `tool_result`, `message_end`, `alive`, `result`) |
 | `POST` | `/api/device/turns/{turn}/files` | Deliver a local file (≤ 100 MB) into an active turn |

@@ -40,6 +40,9 @@ actual fun rememberOpenBrowser(): (String) -> Unit {
     return remember(uriHandler) { { url -> runCatching { uriHandler.openUri(url) } } }
 }
 
+@Composable
+actual fun rememberVoiceInput(onResult: (String) -> Unit, onError: (String) -> Unit): (() -> Unit)? = null
+
 @OptIn(ExperimentalForeignApi::class)
 private fun NSData.toByteArray(): ByteArray {
     val size = length.toInt()
