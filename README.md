@@ -45,32 +45,9 @@ Most AI assistant apps trap your workflows inside a hosted chat box with no acce
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    subgraph Clients["Personal Clients (Compose Multiplatform)"]
-        A["Android / iOS / Desktop App"]
-    end
-
-    subgraph Server["Self-Hosted Relay Server (Go + SQLite)"]
-        S["ice-server<br/>Auth · Sessions · Schedules · SSE Hub<br/>AES-256-GCM Secrets · Files"]
-    end
-
-    subgraph Devices["Your Paired Devices (macOS / Linux / Windows)"]
-        D["Background Daemon (ice)"]
-        P["Local Agent Engines<br/>Claude Code · Codex · Pi"]
-        D --> P
-    end
-
-    subgraph Connectors["Connectors & Integrations"]
-        GH["GitHub (Built-in)"]
-        MC["Upcoming Connectors<br/>Apps · Services · MCP"]
-    end
-
-    A <-->|"HTTPS / SSE"| S
-    S <-->|"Device SSE & Events"| D
-    S -.->|"OAuth / API"| GH
-    S -.->|"Roadmap"| MC
-```
+<p align="center">
+  <img src="docs/architecture.svg" width="100%" alt="Icedot Architecture" />
+</p>
 
 ---
 

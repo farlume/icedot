@@ -45,32 +45,9 @@
 
 ## 架构概览
 
-```mermaid
-flowchart LR
-    subgraph Clients["多端客户端（Compose Multiplatform）"]
-        A["Android / iOS / Desktop App"]
-    end
-
-    subgraph Server["自托管中继服务（Go + SQLite）"]
-        S["ice-server<br/>账号鉴权 · 多会话 · 定时任务 · SSE Hub<br/>AES-256-GCM 加密 · 文件中转"]
-    end
-
-    subgraph Devices["你的已配对设备（macOS / Linux / Windows）"]
-        D["后台守护进程 (ice)"]
-        P["本地 Agent 引擎<br/>Claude Code · Codex · Pi"]
-        D --> P
-    end
-
-    subgraph Connectors["连接器与集成"]
-        GH["GitHub（已内置）"]
-        MC["后续连接器<br/>第三方服务 · 应用 · MCP"]
-    end
-
-    A <-->|"HTTPS / SSE"| S
-    S <-->|"设备 SSE 与事件回传"| D
-    S -.->|"OAuth / API"| GH
-    S -.->|"Roadmap"| MC
-```
+<p align="center">
+  <img src="docs/architecture.zh-CN.svg" width="100%" alt="Icedot 架构图" />
+</p>
 
 ---
 
