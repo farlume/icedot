@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"ice.local/server/internal/ids"
+	"github.com/nightlume/icedot/server/internal/ids"
 )
 
 // Device is a user's computer or dev machine running the `ice` daemon/CLI.

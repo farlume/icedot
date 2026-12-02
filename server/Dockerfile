@@ -1,6 +1,7 @@
 # Ice Server image.
-# Builds `ice-server` plus all 4 cross-compiled `ice` CLI/daemon binaries
-# served at `/downloads/ice-{os}-{arch}` for the one-line `/install.sh` script.
+# Builds `ice-server` plus all 6 cross-compiled `ice` CLI/daemon binaries
+# (`darwin`/`linux`/`windows` × `amd64`/`arm64`) served at `/downloads/ice-{os}-{arch}`
+# for the one-line `/install.sh` and `/install.ps1` installers.
 #
 # Build: docker build -t ice-server server
 # Mirrors (optional):

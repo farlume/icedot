@@ -18,7 +18,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"ice.local/server/internal/deviceagent"
+	"github.com/nightlume/icedot/server/internal/deviceagent"
 )
 
 type stringSlice []string

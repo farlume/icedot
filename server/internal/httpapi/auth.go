@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"ice.local/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/store"
 )
 
 var reUsername = regexp.MustCompile(`^[a-zA-Z0-9_.-]{3,32}$`)
@@ -42,14 +42,14 @@ func (s *Server) authOptions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"registration": s.registration()})
 }
 
-// clientIP is the caller's address; behind a reverse proxy on the same
-// machine (Lucky), the first X-Forwarded-For entry.
+// clientIP is the caller's address; behind a trusted local/private reverse
+// proxy, the first X-Forwarded-For entry is used.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if isTrustedProxy(r.RemoteAddr) {
 		if f := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); f != "" {
 			return f
 		}

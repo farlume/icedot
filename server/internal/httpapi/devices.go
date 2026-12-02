@@ -15,10 +15,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"ice.local/server/internal/device"
-	"ice.local/server/internal/files"
-	"ice.local/server/internal/ids"
-	"ice.local/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/device"
+	"github.com/nightlume/icedot/server/internal/files"
+	"github.com/nightlume/icedot/server/internal/ids"
+	"github.com/nightlume/icedot/server/internal/store"
 )
 
 type deviceKey struct{}
@@ -419,7 +419,10 @@ func (s *Server) deviceRPCReply(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "读取响应失败")
 		return
 	}
-	s.hub().ResolveRPC(r.PathValue("req"), json.RawMessage(body))
+	if !s.hub().ResolveRPC(currentDevice(r).ID, r.PathValue("req"), json.RawMessage(body)) {
+		writeError(w, http.StatusGone, "rpc_expired", "请求已超时或设备不匹配")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -451,22 +454,49 @@ func (s *Server) downloadBinary(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, p)
 }
 
+// shellSingleQuote wraps s in POSIX single quotes so shell expansions like $() or backticks never run.
+func shellSingleQuote(s string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 {
+			return -1
+		}
+		return r
+	}, s)
+	return "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
+}
+
+// psSingleQuote escapes s for a PowerShell single-quoted literal (stripping control chars and doubling ').
+func psSingleQuote(s string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.ReplaceAll(clean, "'", "''")
+}
+
 func (s *Server) installScript(w http.ResponseWriter, r *http.Request) {
 	base := s.baseURL(r)
+	if base == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "无法确定服务端地址，请配置 PUBLIC_URL")
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = fmt.Fprintf(w, installScriptTemplate, base)
+	_, _ = fmt.Fprintf(w, installScriptTemplate, shellSingleQuote(base))
 }
 
 func (s *Server) installScriptPS1(w http.ResponseWriter, r *http.Request) {
 	base := s.baseURL(r)
+	if base == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "无法确定服务端地址，请配置 PUBLIC_URL")
+		return
+	}
 	tok := strings.TrimSpace(r.URL.Query().Get("token"))
-	// Guard against injection in PowerShell single-quoted literals.
-	safeTok := strings.ReplaceAll(tok, "'", "")
-	safeBase := strings.ReplaceAll(base, "'", "")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = fmt.Fprintf(w, installScriptPS1Template, safeBase, safeTok)
+	_, _ = fmt.Fprintf(w, installScriptPS1Template, psSingleQuote(base), psSingleQuote(tok))
 }
 
 const installScriptPS1Template = `# Ice CLI & Daemon Windows PowerShell Installer
@@ -509,7 +539,7 @@ if (-not [string]::IsNullOrEmpty($Token)) {
 const installScriptTemplate = `#!/bin/sh
 set -eu
 
-SERVER=%q
+SERVER=%s
 TOKEN=""
 NAME=""
 WORK_DIR=""
@@ -567,7 +597,6 @@ export PATH="$BIN_DIR:$PATH"
 
 if [ -n "$TOKEN" ]; then
   echo "▸ 正在绑定设备到 $SERVER ..."
-  ENROLL_ARGS="--server $SERVER --token $TOKEN"
   if [ -n "$NAME" ]; then
     "$BIN_PATH" enroll --server "$SERVER" --token "$TOKEN" --name "$NAME" ${WORK_DIR:+--dir "$WORK_DIR"}
   else

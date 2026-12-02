@@ -1,18 +1,37 @@
-# 客户端（KMP + Compose Multiplatform）
+# Client Apps (Kotlin Multiplatform + Compose Multiplatform)
 
-模块：`shared`（API 客户端、模型、SSE 解析、会话存储）→ `composeApp`（共享界面）→ `androidApp` / `iosApp` / Desktop（`composeApp` 的 jvm 入口）。
+Modules: `shared` (data models, HTTP/SSE API client, Markdown parser, local preferences) → `composeApp` (shared Compose UI) → `androidApp` / `iosApp` / Desktop (`composeApp` JVM entry).
 
-| 平台 | 运行 |
+## Configuring Default Server URL
+
+All platforms support configuring the default server URL via `ICEDOT_SERVER_URL`, and users can always change the server address on the in-app login screen:
+
+| Platform | Environment / Build Configuration | Fallback Default |
+|---|---|---|
+| Desktop (JVM) | `ICEDOT_SERVER_URL=... ./gradlew :composeApp:run` (or `-Dicedot.serverUrl=...`) | `http://127.0.0.1:8081` |
+| Android | `ICEDOT_SERVER_URL=... ./gradlew :androidApp:assembleDebug` (or `-Picdot.serverUrl=...`) | `http://10.0.2.2:8081` |
+| iOS | `ICEDOT_SERVER_URL` Xcode build setting or scheme environment variable (see [../iosApp/README.md](../iosApp/README.md)) | `http://127.0.0.1:8081` |
+
+## Running & Building
+
+| Platform | Command |
 |---|---|
 | Desktop | `./gradlew :composeApp:run` |
-| Android | `./gradlew :androidApp:installDebug`（默认连 `http://mac.tue.dev:8081`） |
-| iOS | `cd iosApp && xcodegen generate && open Icedot.xcodeproj`，详见 `iosApp/README.md` |
+| Android Debug APK | `./gradlew :androidApp:assembleDebug` |
+| Android Install | `./gradlew :androidApp:installDebug` |
+| iOS | `cd iosApp && xcodegen generate && open Icedot.xcodeproj` |
 
-验证：
+## Verification & Tests
 
 ```bash
-./gradlew :shared:jvmTest
-./gradlew :androidApp:assembleDebug :composeApp:compileKotlinJvm :composeApp:linkDebugFrameworkIosSimulatorArm64
+# Shared & Compose JVM tests (includes streaming & scroll behavior tests)
+./gradlew :shared:jvmTest :composeApp:jvmTest
+
+# Multi-target compilation check
+./gradlew :androidApp:assembleDebug :composeApp:compileKotlinJvm
+
+# iOS framework compilation (macOS only)
+./gradlew :composeApp:compileKotlinIosSimulatorArm64
 ```
 
-服务器地址在登录页底部“服务器：…”处修改，与 token 一起保存在本地（Android SharedPreferences / Desktop java.util.prefs / iOS NSUserDefaults）。
+Session state (server URL, login token, theme preference) is stored per platform in Android `SharedPreferences`, iOS `NSUserDefaults`, and Desktop `java.util.prefs.Preferences`.

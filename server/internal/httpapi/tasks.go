@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"ice.local/server/internal/agent"
-	"ice.local/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/agent"
+	"github.com/nightlume/icedot/server/internal/store"
 )
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {

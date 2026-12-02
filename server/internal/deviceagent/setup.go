@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"ice.local/server/internal/device"
+	"github.com/nightlume/icedot/server/internal/device"
 )
 
 // runSetup prepares an agent's workspace on this device:
@@ -125,11 +125,17 @@ func (a *Agent) runSetup(req device.SetupRequest) {
 				logLine("▸ 目录 %s 非空，尝试初始化并拉取仓库...", dir)
 			}
 			logLine("▸ 正在克隆仓库 %s ...", repo)
+			branch := strings.TrimSpace(req.GitHubBranch)
+			if err := validateGitCloneInputs(repoURL, branch); err != nil {
+				logLine("✗ 仓库参数不合法: %v", err)
+				finish(dir, err)
+				return
+			}
 			cloneArgs := []string{"clone", "--progress"}
-			if branch := strings.TrimSpace(req.GitHubBranch); branch != "" {
+			if branch != "" {
 				cloneArgs = append(cloneArgs, "--branch", branch, "--single-branch")
 			}
-			cloneArgs = append(cloneArgs, repoURL, dir)
+			cloneArgs = append(cloneArgs, "--", repoURL, dir)
 
 			cloneEnv := make(map[string]string, len(extraEnv)+3)
 			for k, v := range extraEnv {
@@ -204,6 +210,16 @@ func (a *Agent) resolveSetupDir(req device.SetupRequest) (string, error) {
 		dir = filepath.Join(home, dir[2:])
 	}
 	return filepath.Abs(dir)
+}
+
+func validateGitCloneInputs(repoURL, branch string) error {
+	if repoURL == "" || strings.HasPrefix(repoURL, "-") || strings.ContainsAny(repoURL, "\r\n\x00") {
+		return fmt.Errorf("invalid repository URL")
+	}
+	if branch != "" && (strings.HasPrefix(branch, "-") || strings.ContainsAny(branch, "\r\n\x00")) {
+		return fmt.Errorf("invalid branch name")
+	}
+	return nil
 }
 
 func normalizeGitRepoURL(repo string) string {

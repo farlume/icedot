@@ -5,6 +5,7 @@ local.properties
 *.iml
 .DS_Store
 server/.env
+server/Caddyfile
 server/data/
 server/bin/
 server/dist/
@@ -15,4 +16,10 @@ xcuserdata/
 *.db
 *.db-wal
 *.db-shm
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
 server/eval/results/

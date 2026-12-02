@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"ice.local/server/internal/ids"
+	"github.com/nightlume/icedot/server/internal/ids"
 )
 
 // BotSession represents one conversation thread belonging to an agent.

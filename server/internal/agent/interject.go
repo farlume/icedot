@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"ice.local/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/store"
 )
 
 // Interjections: the user sends another message while the agent is still

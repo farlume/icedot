@@ -1,4 +1,4 @@
-module ice.local/server
+module github.com/nightlume/icedot/server
 
 go 1.26.0
 

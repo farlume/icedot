@@ -1,15 +1,27 @@
-# icedot iOS 宿主
+# Icedot iOS Host
 
-Compose 界面编译成静态 framework `IcedotApp`，这里只是一层 UIKit 宿主。
+The shared Compose Multiplatform UI compiles into the static framework `IcedotApp`; this directory provides a thin Swift/UIKit host app.
+
+## Setup & Run
+
+Requires macOS, Xcode, JDK 17+, and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```bash
 cd iosApp
-xcodegen generate        # 生成 Icedot.xcodeproj（已在 .gitignore 中忽略）
-open Icedot.xcodeproj    # 选择模拟器运行；构建前会自动执行 ./gradlew :composeApp:embedAndSignAppleFrameworkForXcode
+xcodegen generate        # generates Icedot.xcodeproj (git-ignored)
+open Icedot.xcodeproj    # run on simulator or device; pre-build runs Gradle automatically
 ```
 
-- 默认服务器 `http://mac.tue.dev:8081`（DDNS 指向开发机），登录页可修改。
-- 真机运行需在 Xcode 中为 target `Icedot` 选择自己的开发团队。
-- 登录 token 当前保存在 NSUserDefaults（MVP），后续应迁到 Keychain。
-- **注意**：`.dev` 域名在 HSTS 预加载列表里，iOS 会把 `http://mac.tue.dev` 强制升级成 HTTPS，服务端只有 HTTP 时会连不上。
-  模拟器调试时可在登录页把服务器改为 `http://127.0.0.1:8080`；真机需要服务端提供 HTTPS。
+## Server URL Configuration
+
+- Default fallback: `http://127.0.0.1:8081` (ideal for iOS Simulator against a local `ice-server`).
+- Override via environment variable:
+  - In Xcode Scheme **Run → Arguments → Environment Variables**, set `ICEDOT_SERVER_URL=https://your-domain.com`, or
+  - Pass `ICEDOT_SERVER_URL=https://your-domain.com` as an Xcode build setting (mapped into `Icedot-Info.plist` key `IcedotServerURL`).
+- Users can also change the server URL anytime at the bottom of the in-app login screen.
+
+## Notes
+
+- Running on a physical iOS device requires selecting your own Development Team for target `Icedot` in Xcode.
+- For remote access on real devices, serve `ice-server` over HTTPS (Caddy / Cloudflare Tunnel / Tailscale). Note that `.dev` domains are HSTS-preloaded on iOS and always require HTTPS.
+- Session tokens are currently stored in `NSUserDefaults` (see [../SECURITY.md](../SECURITY.md) for the Keychain migration roadmap).

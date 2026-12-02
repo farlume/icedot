@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a problem in Icedot (server, device daemon, Android, iOS, or Desktop)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please follow `SECURITY.md` and report privately instead of opening a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Android App
+        - iOS App
+        - Desktop App
+        - Server (ice-server)
+        - Device Daemon (ice)
+        - Connector / Integration
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / Commit
+      placeholder: e.g. v0.2.0 or commit hash
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Screenshots
+      description: Please redact any personal domains, tokens, or secrets before pasting.
+      render: shell

@@ -14,7 +14,7 @@ type Config struct {
 	Addr              string        // ICE_ADDR (fallback ICEDOT_ADDR), default :8081
 	DataDir           string        // ICE_DATA_DIR (fallback ICEDOT_DATA_DIR), default ./data
 	BinDir            string        // ICE_BIN_DIR: directory holding cross-compiled ice-{os}-{arch} binaries for /downloads/
-	Registration      string        // REGISTRATION: "open" (default for self-host), "invite", or "closed"
+	Registration      string        // REGISTRATION: "invite" (default), "open", or "closed"
 	DeviceTurnTimeout time.Duration // DEVICE_TURN_TIMEOUT: wall-clock limit of one turn, default 1h
 	SetupTimeout      time.Duration // SETUP_TIMEOUT: wall-clock limit of agent setup/init script, default 15m
 	ShutdownGrace     time.Duration // SHUTDOWN_GRACE: how long running replies may finish on SIGTERM
@@ -34,7 +34,7 @@ func FromEnv() Config {
 		Addr:              envAny(":8081", "ICE_ADDR", "ICEDOT_ADDR"),
 		DataDir:           envAny("./data", "ICE_DATA_DIR", "ICEDOT_DATA_DIR"),
 		BinDir:            env("ICE_BIN_DIR", "./dist"),
-		Registration:      env("REGISTRATION", "open"),
+		Registration:      env("REGISTRATION", "invite"),
 		DeviceTurnTimeout: envDuration("DEVICE_TURN_TIMEOUT", time.Hour),
 		SetupTimeout:      envDuration("SETUP_TIMEOUT", 15*time.Minute),
 		ShutdownGrace:     envDuration("SHUTDOWN_GRACE", 2*time.Minute),

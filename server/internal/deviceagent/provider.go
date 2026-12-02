@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"ice.local/server/internal/device"
+	"github.com/nightlume/icedot/server/internal/device"
 )
 
 // ProbeCapabilities inspects the local machine for installed coding agent CLIs

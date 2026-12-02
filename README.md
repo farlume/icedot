@@ -1,92 +1,166 @@
-# Ice
+<div align="center">
 
-在手机上随时管理你的开发机与本地 Coding Agent（**Claude Code** / **Codex** / **Pi**），并在本机通过统一命令行 `ice` 操作全部平台能力。
+# Icedot (Ice)
 
-## 核心能力
+**An open-source, self-hosted personal AI assistant for Android, iOS, and Desktop.**
 
-- **一键接入设备**：「我的 → 添加设备」生成一行安装脚本（`curl -fsSL <server>/install.sh | sh -s -- --token <pair_xxx>`），在 macOS / Linux 开发机运行即可自动下载 `ice` 二进制、免密完成设备配对、探测本机已安装的 Coding Agent 与模型、安装并启动后台守护进程，App 实时显示上线状态。
-- **创建即对话的智能体**：
-  - 自定义名称与矢量头像（13 种形状 × 12 种配色）
-  - 选择目标设备、Provider（Claude Code / Codex / Pi）与对应模型（支持自定义 Model ID）
-  - 在线浏览设备目录设置工作目录，或绑定 GitHub 仓库与分支（支持 OAuth 或 PAT，使用临时 `GIT_ASKPASS` 克隆，不将凭据写入 `.git/config`）
-  - 配置初始化脚本与 AES-256-GCM 加密存储的环境变量，创建完成直接进入对话界面并实时流式展示克隆/初始化日志
-- **统一 `ice` CLI**：安装脚本自动将 `ice` 注册到 `~/.local/bin/ice`，复用当前设备令牌，可在终端或本地 Agent 内直接操作平台全部能力（可在 App「我的 → 设备卡片」随时开关该设备的 CLI 权限）。
-- **定时任务**：支持 5 字段 Cron、固定间隔、单次延时调度，自动向指定智能体发送任务。
+*Chat with multiple specialized assistants from your pocket — backed by your own devices, local agent engines, files, and connectors.*
 
-## 目录结构
+[English](README.md) · [简体中文](README.zh-CN.md)
 
-- `server/` — Go 1.26 纯设备中继服务 `ice-server`（SQLite WAL + AES-256-GCM 凭据加密 + 设备 SSE Hub）与统一 CLI/守护进程 `ice`
-- `shared/` — Kotlin Multiplatform 共享数据模型、API 客户端与 SSE 解码器
-- `composeApp/` — Compose Multiplatform 共享 UI（Android / iOS / Desktop）
-- `androidApp/` — Android 入口应用
-- `iosApp/` — iOS XcodeGen 工程配置与 Swift 入口
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Server-Go%201.26-00ADD8?logo=go&logoColor=white)](server/go.mod)
+[![Kotlin Multiplatform](https://img.shields.io/badge/Client-Kotlin%20Multiplatform-7F52FF?logo=kotlin&logoColor=white)](composeApp/build.gradle.kts)
+[![Platforms](https://img.shields.io/badge/Platforms-Android%20%7C%20iOS%20%7C%20Desktop-222222)](docs/client.md)
 
-## 快速启动
+</div>
 
-### 1. 构建并启动服务端
+---
 
-```bash
-cd server
-cp .env.example .env
+## Why Icedot?
 
-# 编译 4 个平台的 ice CLI 二进制到 ./dist（供 /install.sh 自动下载）
-./scripts/build-ice.sh
+Most AI assistant apps trap your workflows inside a hosted chat box with no access to your real environment, files, or long-running tasks.
 
-# 启动 ice-server（默认监听 :8081）
-go run ./cmd/ice-server
+**Icedot** turns your own computers into a private, always-available personal assistant hub:
+
+- **Multiple Personal Assistants**: Create dedicated assistants for different roles — daily briefing, research, coding, writing, or operations — each with its own avatar (13 shapes × 12 colors), custom instructions, model, workspace, and independent multi-session threads.
+- **Powered by Your Own Devices**: Connect your Mac, Linux, or Windows computer in one step from the app. Icedot runs local agent engines (**Claude Code**, **Codex**, or **Pi**) right where your files and tools live, so your assistant can actually get work done instead of just giving advice.
+- **Built for Everyday Chat**: Smooth frame-paced streaming replies, incremental Markdown rendering, zero-drift reading scroll lock when scrolling up, transparent tool-step timelines, image & file exchange, full-text search, dark/light themes, and background notifications.
+- **Proactive Scheduled Tasks**: Set up Cron, fixed-interval, or one-shot schedules so your assistants check status, summarize updates, or remind you automatically.
+- **Extensible Connectors (Growing Ecosystem)**: Built-in **GitHub** integration (OAuth or PAT, repository picker, automatic workspace cloning without saving tokens to `.git/config`) and local file delivery today — with **pluggable third-party Connectors** (external services, tools, and remote MCP integrations) next on the roadmap.
+- **Self-Hosted & Private**: Single lightweight Go relay server + pure-Go SQLite (WAL) + AES-256-GCM encryption for stored credentials and agent environment variables. Your conversations and data stay under your control.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients["Personal Clients (Compose Multiplatform)"]
+        A["Android / iOS / Desktop App"]
+    end
+
+    subgraph Server["Self-Hosted Relay Server (Go + SQLite)"]
+        S["ice-server<br/>Auth · Sessions · Schedules · SSE Hub<br/>AES-256-GCM Secrets · Files"]
+    end
+
+    subgraph Devices["Your Paired Devices (macOS / Linux / Windows)"]
+        D["Background Daemon (ice)"]
+        P["Local Agent Engines<br/>Claude Code · Codex · Pi"]
+        D --> P
+    end
+
+    subgraph Connectors["Connectors & Integrations"]
+        GH["GitHub (Built-in)"]
+        MC["Upcoming Connectors<br/>Apps · Services · MCP"]
+    end
+
+    A <-->|"HTTPS / SSE"| S
+    S <-->|"Device SSE & Events"| D
+    S -.->|"OAuth / API"| GH
+    S -.->|"Roadmap"| MC
 ```
 
-或使用 Docker Compose（镜像构建时自动交叉编译 4 平台 `ice` 二进制）：
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Server host**: Docker & Docker Compose (recommended), or Go 1.26+
+- **Paired computer**: macOS, Linux, or Windows with at least one local agent engine installed (`claude`, `codex`, or `pi`)
+
+### 1. Start the Server
+
+Using Docker Compose (builds the server and all 6 device-daemon binaries automatically):
 
 ```bash
 cd server
 cp .env.example .env
+# Edit .env as needed (e.g., set PUBLIC_URL=https://your-domain.com)
 docker compose up -d --build
 ```
 
-> 若通过反向代理对外提供服务，请在 `.env` 中设置 `PUBLIC_URL=https://your-domain.com`，使 App 生成的一行安装脚本自动使用公网地址。
-
-### 2. 运行客户端 App
+Registration defaults to `invite` for safety. Create your first invite code (or set `REGISTRATION=open` in `.env` for private LAN setup):
 
 ```bash
-# Desktop 预览
-./gradlew :composeApp:run
-
-# 构建 Android Debug APK
-./gradlew :androidApp:assembleDebug
-
-# 运行单元测试
-./gradlew :shared:jvmTest :composeApp:jvmTest
+docker compose exec server ice-server invite new
 ```
 
-### 3. 接入设备并使用 `ice` CLI
+For remote access from your phone, `server/docker-compose.yml` includes ready-to-use profiles for:
+- **Caddy automatic HTTPS**: `cp Caddyfile.example Caddyfile && docker compose --profile caddy up -d`
+- **Cloudflare Tunnel (no open ports)**: set `CLOUDFLARED_TOKEN` in `.env` and run `docker compose --profile tunnel up -d`
+- **Tailscale Serve / Funnel**: `tailscale serve --bg 8081`
 
-在 App 中注册登录后，进入 **「我的 → 添加设备」** 复制一行脚本到你的电脑或开发机执行：
+See [server/README.md](server/README.md) for source builds, environment variables, backups, and advanced options.
+
+### 2. Run the Client App
+
+You can configure the default server URL at build/launch time via `ICEDOT_SERVER_URL`, or edit it anytime on the login screen:
 
 ```bash
-curl -fsSL http://<server>:8081/install.sh | sh -s -- --token pair_xxx
+# Desktop (macOS / Linux / Windows)
+ICEDOT_SERVER_URL=http://127.0.0.1:8081 ./gradlew :composeApp:run
+
+# Android Debug APK
+ICEDOT_SERVER_URL=https://your-domain.com ./gradlew :androidApp:assembleDebug
 ```
 
-安装完成后，即可直接使用 `ice` 命令：
+For iOS (XcodeGen + Swift host) and test commands, see [docs/client.md](docs/client.md) and [iosApp/README.md](iosApp/README.md).
 
-```bash
-ice whoami                              # 查看当前用户、服务器与本机在线状态
-ice daemon status                       # 查看后台守护进程状态（start/stop/restart/logs）
+### 3. Pair Your Computer & Create an Assistant
 
-ice device list                         # 查看所有设备及已安装的 Agent
-ice device probe                        # 重新探测本机安装的 Claude Code / Codex / Pi
+1. Sign up and log in on the app.
+2. Open **Me → Add Device** and copy the one-line pairing command (macOS/Linux `curl | sh` or Windows PowerShell).
+3. Run it once on your computer — it installs the background daemon, pairs your device without asking for your account password, and detects installed local engines & models.
+4. Tap **+** on the home screen to create your first personal assistant and start chatting.
 
-ice agent list                          # 查看智能体列表
-ice agent create --name backend --device <id> --provider claude --model claude-sonnet-4-6 --dir ~/code/api
-ice agent setup <agent_id>              # 触发并流式查看仓库克隆与初始化日志
+---
 
-ice chat send <agent_id> "帮我跑一下单测"  # 向智能体发消息并流式查看回复
-ice chat history <agent_id>             # 拉取历史会话
-ice chat new-session <agent_id>         # 重置会话上下文
+## Connectors & Roadmap
 
-ice schedule list                       # 查看定时任务
-ice schedule create --agent <id> --cron "0 9 * * 1-5" --prompt "总结昨日提交"
+Icedot is designed to grow into a unified personal assistant connected to the tools you use every day:
 
-ice file upload <path>                  # 上传文件
-ice github status                       # 查看 GitHub 绑定状态与仓库列表
-```
+- **Available Now**
+  - [x] Multi-device pairing & live online status (macOS / Linux / Windows)
+  - [x] Multiple local engines: Claude Code, Codex, and Pi
+  - [x] Multi-session conversation threads, full-text search, and smooth streaming UI
+  - [x] Scheduled automations (Cron, interval, one-shot) & background notifications
+  - [x] Built-in **GitHub Connector** (OAuth / PAT, repo browsing, auto-clone & workspace init logs)
+  - [x] Bidirectional image & file delivery (including MCP `send_file`)
+- **Planned Next**
+  - [ ] **Pluggable Connectors** — connect third-party services (calendars, notes, issue trackers, messaging, web tools, and remote MCP servers) with per-assistant enablement and encrypted credential storage
+  - [ ] **Interactive Approval & Permission Cards** — finer-grained approval prompts from your phone for sensitive actions
+  - [ ] **Enhanced Mobile Security** — native Keychain (iOS) and EncryptedSharedPreferences (Android) token storage
+  - [ ] **Richer Multimodal Experience** — voice input and richer attachment previews
+
+---
+
+## Security Notice
+
+Because Icedot delegates tasks to local agent engines running on your paired computers, please review [SECURITY.md](SECURITY.md) before exposing a server to the public internet:
+
+- Keep `REGISTRATION=invite` (default) or `closed` on public instances.
+- Always terminate TLS (Caddy, Cloudflare Tunnel, or Tailscale) when accessing over untrusted networks.
+- Understand device permission modes: the daemon defaults to `bypassPermissions` for hands-free execution; tighten to `acceptEdits` if you want stricter boundaries.
+
+---
+
+## Project Structure
+
+| Path | Description |
+|---|---|
+| [`server/`](server/) | Go 1.26 relay server (`ice-server`), SQLite store, SSE hub, and lightweight device daemon (`ice`) |
+| [`shared/`](shared/) | Kotlin Multiplatform shared models, API client, SSE parser, and Markdown parser |
+| [`composeApp/`](composeApp/) | Compose Multiplatform shared UI (Android / iOS / Desktop) |
+| [`androidApp/`](androidApp/) | Android entry app & background notification worker |
+| [`iosApp/`](iosApp/) | iOS XcodeGen project & Swift host |
+| [`docs/`](docs/) | [API Contract](docs/api.md) · [Client Guide](docs/client.md) |
+
+---
+
+## Contributing & License
+
+Contributions, bug reports, and connector ideas are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+Released under the [MIT License](LICENSE).

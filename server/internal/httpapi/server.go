@@ -6,16 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strings"
 	"time"
 
-	"ice.local/server/internal/agent"
-	"ice.local/server/internal/files"
-	"ice.local/server/internal/oauth"
-	"ice.local/server/internal/secret"
-	"ice.local/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/agent"
+	"github.com/nightlume/icedot/server/internal/files"
+	"github.com/nightlume/icedot/server/internal/oauth"
+	"github.com/nightlume/icedot/server/internal/secret"
+	"github.com/nightlume/icedot/server/internal/store"
 )
 
 type Server struct {
@@ -216,18 +218,57 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// isTrustedProxy reports whether remoteAddr is loopback or a private network
+// (such as a local reverse proxy or Docker Compose bridge network).
+func isTrustedProxy(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+// sanitizeHost validates an HTTP Host header value and rejects control chars,
+// whitespace, path separators, or shell metacharacters.
+func sanitizeHost(raw string) string {
+	h := strings.TrimSpace(raw)
+	if h == "" || len(h) > 255 {
+		return ""
+	}
+	// If multiple X-Forwarded-Host values were chained, take the first.
+	if i := strings.IndexByte(h, ','); i >= 0 {
+		h = strings.TrimSpace(h[:i])
+	}
+	if strings.ContainsAny(h, " \t\r\n/\\@?#'\"`$;|&<>()") {
+		return ""
+	}
+	u, err := url.Parse("http://" + h)
+	if err != nil || u.Host == "" || u.Host != h || u.User != nil {
+		return ""
+	}
+	return h
+}
+
 // baseURL returns the externally reachable URL of this server for install scripts and OAuth callbacks.
 func (s *Server) baseURL(r *http.Request) string {
 	if s.PublicURL != "" {
 		return strings.TrimRight(s.PublicURL, "/")
 	}
+	trusted := isTrustedProxy(r.RemoteAddr)
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if r.TLS != nil || (trusted && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")) {
 		scheme = "https"
 	}
-	host := r.Header.Get("X-Forwarded-Host")
+	host := ""
+	if trusted {
+		host = sanitizeHost(r.Header.Get("X-Forwarded-Host"))
+	}
 	if host == "" {
-		host = r.Host
+		host = sanitizeHost(r.Host)
+	}
+	if host == "" {
+		return ""
 	}
 	return scheme + "://" + host
 }

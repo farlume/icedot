@@ -20,13 +20,18 @@ type Outbound struct {
 	Data any
 }
 
+type rpcWaiter struct {
+	deviceID string
+	ch       chan json.RawMessage
+}
+
 // Hub tracks which devices are connected and routes turns, setups, and RPCs to them.
 type Hub struct {
 	mu     sync.Mutex
 	conns  map[string]*conn
 	turns  map[string]*Turn
 	setups map[string]*Setup
-	rpcs   map[string]chan json.RawMessage
+	rpcs   map[string]rpcWaiter
 }
 
 type conn struct {
@@ -38,7 +43,7 @@ func NewHub() *Hub {
 		conns:  map[string]*conn{},
 		turns:  map[string]*Turn{},
 		setups: map[string]*Setup{},
-		rpcs:   map[string]chan json.RawMessage{},
+		rpcs:   map[string]rpcWaiter{},
 	}
 }
 
@@ -221,7 +226,7 @@ func (h *Hub) callRPC(ctx context.Context, deviceID, reqID, eventName string, pa
 		h.mu.Unlock()
 		return ErrOffline
 	}
-	h.rpcs[reqID] = ch
+	h.rpcs[reqID] = rpcWaiter{deviceID: deviceID, ch: ch}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
@@ -263,17 +268,20 @@ func (h *Hub) GitStatus(ctx context.Context, deviceID, reqID, dir string) (*GitS
 	return &resp, nil
 }
 
-// ResolveRPC delivers a response payload for a pending synchronous device RPC.
-func (h *Hub) ResolveRPC(reqID string, payload json.RawMessage) bool {
+// ResolveRPC delivers a response payload for a pending synchronous device RPC,
+// verifying the replying device owns the request.
+func (h *Hub) ResolveRPC(deviceID, reqID string, payload json.RawMessage) bool {
 	h.mu.Lock()
-	ch := h.rpcs[reqID]
-	if ch != nil {
+	w, ok := h.rpcs[reqID]
+	if ok && w.deviceID == deviceID {
 		delete(h.rpcs, reqID)
+	} else {
+		ok = false
 	}
 	h.mu.Unlock()
-	if ch == nil {
+	if !ok {
 		return false
 	}
-	ch <- payload
+	w.ch <- payload
 	return true
 }

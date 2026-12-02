@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"ice.local/server/internal/ids"
+	"github.com/nightlume/icedot/server/internal/ids"
 )
 
 type Attachment struct {

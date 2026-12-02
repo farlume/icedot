@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"ice.local/server/internal/device"
-	"ice.local/server/internal/ids"
-	"ice.local/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/device"
+	"github.com/nightlume/icedot/server/internal/ids"
+	"github.com/nightlume/icedot/server/internal/store"
 )
 
 // deviceSilence is how long a turn or setup may go without any event or alive

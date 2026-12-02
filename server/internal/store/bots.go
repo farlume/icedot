@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"ice.local/server/internal/ids"
+	"github.com/nightlume/icedot/server/internal/ids"
 )
 
 // Setup statuses for an agent's workspace provisioning (clone + init script).

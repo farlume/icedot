@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"ice.local/server/internal/backup"
-	"ice.local/server/internal/config"
-	"ice.local/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/backup"
+	"github.com/nightlume/icedot/server/internal/config"
+	"github.com/nightlume/icedot/server/internal/store"
 )
 
 func backupConfig(cfg config.Config) backup.Config {

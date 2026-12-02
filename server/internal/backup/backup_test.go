@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"ice.local/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/store"
 )
 
 func TestSnapshots(t *testing.T) {

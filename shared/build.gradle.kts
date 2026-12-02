@@ -36,5 +36,15 @@ kotlin {
 android {
     namespace = "dev.icedot.shared"
     compileSdk = 36
-    defaultConfig { minSdk = 26 }
+    defaultConfig {
+        minSdk = 26
+        val configuredServerUrl = (providers.environmentVariable("ICEDOT_SERVER_URL").orNull
+            ?: providers.gradleProperty("icedot.serverUrl").orNull
+            ?: "http://10.0.2.2:8081").trim()
+        val escaped = configuredServerUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"$escaped\"")
+    }
+    buildFeatures {
+        buildConfig = true
+    }
 }

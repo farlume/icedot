@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"ice.local/server/internal/deviceagent"
+	"github.com/nightlume/icedot/server/internal/deviceagent"
 )
 
 const daemonUsage = `用法: ice daemon <子命令>

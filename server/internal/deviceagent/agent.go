@@ -23,7 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"ice.local/server/internal/device"
+	"github.com/nightlume/icedot/server/internal/device"
 )
 
 // Config is what `ice` keeps between runs (a 0600 JSON file).
@@ -615,10 +615,12 @@ type sender struct {
 	dead   chan struct{}
 	done   chan struct{}
 	stop   context.CancelFunc
+	postFn func([]device.Event) bool
 }
 
 func newSender(a *Agent, turnID string, stop context.CancelFunc) *sender {
 	s := &sender{a: a, turnID: turnID, ch: make(chan device.Event, 512), dead: make(chan struct{}), done: make(chan struct{}), stop: stop}
+	s.postFn = s.post
 	go s.loop()
 	return s
 }
@@ -636,7 +638,7 @@ func (s *sender) close() {
 }
 
 const (
-	batchWait  = 80 * time.Millisecond
+	batchWait  = 25 * time.Millisecond
 	batchBytes = 256 << 10
 )
 
@@ -649,27 +651,33 @@ func (s *sender) loop() {
 		}
 		batch := []device.Event{ev}
 		size := len(ev.Text) + len(ev.Input)
-		timer := time.NewTimer(batchWait)
-	collect:
-		for size < batchBytes && len(batch) < 200 {
-			select {
-			case ev, more := <-s.ch:
-				if !more {
-					ok = false
+		// Only coalesce text deltas; flush control/lifecycle events immediately.
+		if ev.Type == device.EvText {
+			timer := time.NewTimer(batchWait)
+		collect:
+			for size < batchBytes && len(batch) < 200 {
+				select {
+				case ev, more := <-s.ch:
+					if !more {
+						ok = false
+						break collect
+					}
+					size += len(ev.Text) + len(ev.Input)
+					if last := &batch[len(batch)-1]; ev.Type == device.EvText && last.Type == device.EvText {
+						last.Text += ev.Text
+					} else {
+						batch = append(batch, ev)
+					}
+					if ev.Type != device.EvText {
+						break collect
+					}
+				case <-timer.C:
 					break collect
 				}
-				size += len(ev.Text) + len(ev.Input)
-				if last := &batch[len(batch)-1]; ev.Type == device.EvText && last.Type == device.EvText {
-					last.Text += ev.Text
-				} else {
-					batch = append(batch, ev)
-				}
-			case <-timer.C:
-				break collect
 			}
+			timer.Stop()
 		}
-		timer.Stop()
-		if !s.post(batch) {
+		if !s.postFn(batch) {
 			close(s.dead)
 			s.stop()
 			for range s.ch {

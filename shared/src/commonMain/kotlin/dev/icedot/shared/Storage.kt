@@ -6,7 +6,7 @@ interface KeyValueStore {
     fun set(key: String, value: String?)
 }
 
-/** 默认服务器地址（DDNS 指向开发机）；登录页可修改。 */
+/** 默认服务器地址（可通过环境变量 `ICEDOT_SERVER_URL` 配置）；登录页可随时修改。 */
 expect fun defaultServerUrl(): String
 
 class SessionStore(private val store: KeyValueStore) {
