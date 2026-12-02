@@ -1,0 +1,9 @@
+{
+  "name": "Icedot — Personal AI Assistant",
+  "short_name": "Ice",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#111827",
+  "description": "Self-hosted personal AI assistant backed by your own devices and connectors."
+}

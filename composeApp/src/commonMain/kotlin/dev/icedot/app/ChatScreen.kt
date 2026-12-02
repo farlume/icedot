@@ -579,6 +579,14 @@ fun ChatScreen(app: AppController, screen: Screen.Chat, showBackButton: Boolean 
                 }
             }
 
+            if (!chat.active && chat.input.isBlank()) {
+                QuickPromptsBar(
+                    app = app,
+                    botId = screen.botId,
+                    onSelect = { chat.updateInput(it) },
+                )
+            }
+
             InputBar(
                 api = app.api,
                 chat = chat,
@@ -1053,6 +1061,16 @@ private fun AssistantStatusRow(
     onCopy: () -> Unit,
     onRetry: (() -> Unit)?,
 ) {
+    m.approval?.let { approval ->
+        val aprScope = rememberCoroutineScope()
+        ApprovalCard(approval = approval) { approve ->
+            aprScope.launch {
+                runCatching { app.api.decideApproval(approval.id, approve) }
+                    .onSuccess { app.toast = if (approve) "已允许执行" else "已拒绝" }
+                    .onFailure { app.toast = it.message ?: "审批提交失败" }
+            }
+        }
+    }
     Row(
         Modifier.padding(start = 6.dp, top = 3.dp),
         verticalAlignment = Alignment.CenterVertically,

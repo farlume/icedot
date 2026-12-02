@@ -136,3 +136,16 @@ Chat SSE events: `user_message`, `queued`, `assistant_start`, `text_delta`, `too
 | `POST` | `/api/device/setups/{setup}/events` | Deliver live workspace setup logs and completion status |
 | `POST` | `/api/device/rpc/{req}` | Return response for a pending synchronous device RPC (ownership verified) |
 | `GET` | `/api/device/files/{id}` | Download user-uploaded attachments needed for a turn |
+
+## Quick Prompts, Interactive Approvals & Web Companion
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/bots/{id}/prompts` | List per-assistant one-tap quick prompts |
+| `POST` | `/api/bots/{id}/prompts` | Add a quick prompt (`{ label, prompt }`) |
+| `DELETE` | `/api/bots/{id}/prompts/{pid}` | Delete a quick prompt |
+| `POST` | `/api/bots/{id}/approvals` | Create a Human-in-the-Loop approval card (`{ kind, summary, wait, timeout_seconds }`) |
+| `GET` | `/api/approvals/pending` | List pending approvals for the current user |
+| `POST` | `/api/approvals/{aid}/decision` | Approve or deny a pending approval (`{ approve: true\|false }` or `{ decision: "approved"\|"denied" }`) |
+| `GET` | `/` | Embedded lightweight Web Companion (PWA) |
+| `GET` | `/manifest.json` | Web App Manifest for PWA installation |

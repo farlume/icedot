@@ -547,3 +547,30 @@ data class NotificationItem(
 
 @Serializable
 data class NotificationsResponse(val items: List<NotificationItem> = emptyList())
+
+// ---- Quick Prompts & Approvals ----
+
+@Serializable
+data class QuickPrompt(
+    val id: String,
+    @SerialName("bot_id") val botId: String = "",
+    val label: String,
+    val prompt: String,
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class QuickPromptsResponse(val prompts: List<QuickPrompt> = emptyList())
+
+@Serializable
+data class AddQuickPromptRequest(val label: String, val prompt: String)
+
+@Serializable
+data class ApprovalDecisionRequest(val approve: Boolean)
+
+@Serializable
+data class ApprovalDecisionResponse(
+    val id: String,
+    @SerialName("message_id") val messageId: String = "",
+    val status: String,
+)

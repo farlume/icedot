@@ -380,6 +380,32 @@ class IcedotApi(
     suspend fun deleteMemory(botId: String, memoryId: String) =
         callUnit { http.delete(url("/api/bots/$botId/memories/$memoryId")) { auth() } }
 
+    // ---- Quick Prompts ----
+
+    suspend fun prompts(botId: String): List<QuickPrompt> =
+        call(QuickPromptsResponse.serializer()) { http.get(url("/api/bots/$botId/prompts")) { auth() } }.prompts
+
+    suspend fun addPrompt(botId: String, label: String, prompt: String): QuickPrompt =
+        call(QuickPrompt.serializer()) {
+            http.post(url("/api/bots/$botId/prompts")) {
+                auth()
+                jsonBody(AddQuickPromptRequest.serializer(), AddQuickPromptRequest(label, prompt))
+            }
+        }
+
+    suspend fun deletePrompt(botId: String, promptId: String) =
+        callUnit { http.delete(url("/api/bots/$botId/prompts/$promptId")) { auth() } }
+
+    // ---- Interactive Approvals ----
+
+    suspend fun decideApproval(approvalId: String, approve: Boolean): ApprovalDecisionResponse =
+        call(ApprovalDecisionResponse.serializer()) {
+            http.post(url("/api/approvals/$approvalId/decision")) {
+                auth()
+                jsonBody(ApprovalDecisionRequest.serializer(), ApprovalDecisionRequest(approve))
+            }
+        }
+
     suspend fun markRead(botId: String) = callUnit { http.post(url("/api/bots/$botId/read")) { auth() } }
 
     suspend fun searchInBot(botId: String, q: String): List<Message> = call(MessagesResponse.serializer()) {

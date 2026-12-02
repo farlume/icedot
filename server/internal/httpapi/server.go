@@ -18,6 +18,7 @@ import (
 	"github.com/nightlume/icedot/server/internal/oauth"
 	"github.com/nightlume/icedot/server/internal/secret"
 	"github.com/nightlume/icedot/server/internal/store"
+	"github.com/nightlume/icedot/server/internal/web"
 )
 
 type Server struct {
@@ -41,6 +42,7 @@ type Server struct {
 	GoogleOAuth *oauth.Provider
 	flows       *oauth.Flows
 	mcpFlows    *mcpOAuthFlows
+	approvals   *approvalHub
 	httpClient  *http.Client
 }
 
@@ -48,6 +50,7 @@ func New(st *store.Store, fs *files.Service, r *agent.Runner, box *secret.Box, l
 	return &Server{
 		store:      st,
 		files:      fs,
+		approvals:  newApprovalHub(),
 		runner:     r,
 		secret:     box,
 		log:        log,
@@ -84,6 +87,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/bots/{id}/memories", s.auth(s.listMemories))
 	mux.HandleFunc("POST /api/bots/{id}/memories", s.auth(s.addMemory))
 	mux.HandleFunc("DELETE /api/bots/{id}/memories/{mid}", s.auth(s.deleteMemory))
+	mux.HandleFunc("GET /api/bots/{id}/prompts", s.auth(s.listQuickPrompts))
+	mux.HandleFunc("POST /api/bots/{id}/prompts", s.auth(s.addQuickPrompt))
+	mux.HandleFunc("DELETE /api/bots/{id}/prompts/{pid}", s.auth(s.deleteQuickPrompt))
+	mux.HandleFunc("POST /api/bots/{id}/approvals", s.auth(s.requestApproval))
+	mux.HandleFunc("GET /api/approvals/pending", s.auth(s.listPendingApprovals))
+	mux.HandleFunc("POST /api/approvals/{aid}/decision", s.auth(s.decideApproval))
 	mux.HandleFunc("POST /api/bots/{id}/setup", s.auth(s.runBotSetup))
 	mux.HandleFunc("GET /api/bots/{id}/setup/stream", s.auth(s.streamBotSetup))
 
@@ -159,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
 	})
+	mux.Handle("/", web.Handler())
 	return s.recoverer(s.logRequests(mux))
 }
 

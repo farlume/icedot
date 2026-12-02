@@ -224,6 +224,15 @@ var migrations = []string{
 	);
 	CREATE INDEX connectors_user ON connectors(user_id);
 	ALTER TABLE bots ADD COLUMN connectors TEXT NOT NULL DEFAULT '[]';`,
+	// Per-bot quick prompts (one-tap shortcuts above the chat input bar).
+	`CREATE TABLE quick_prompts (
+		id TEXT PRIMARY KEY,
+		bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+		label TEXT NOT NULL,
+		prompt TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	);
+	CREATE INDEX quick_prompts_bot ON quick_prompts(bot_id, created_at);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
