@@ -8,7 +8,7 @@ package device
 import "encoding/json"
 
 // Version is the current `ice` CLI/daemon protocol & binary version served by ice-server.
-const Version = "0.4.0"
+const Version = "0.4.1"
 
 // Events the server sends down the device SSE stream (GET /api/device/stream).
 const (

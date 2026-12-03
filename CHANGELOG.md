@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Planned
 - More native personal productivity connectors (calendars, notes, messaging).
 
+## [0.4.1] - 2026-12-03
+
+### Changed
+- **Compact Connector Cards**: Collapse MCP tool lists by default in the Connectors Center (tap the status row to expand/collapse) and prevent connector slug badges from wrapping onto multiple lines.
+- **Release Signing**: Sign Android Release APKs with a persistent release keystore in CI so future updates install in-place without signature conflicts.
+- **Repository & Architecture Docs**: Migrated repository and Go module path to `farlume/icedot` and upgraded README architecture diagrams to vector SVGs.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

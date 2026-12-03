@@ -30,6 +30,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -341,6 +343,8 @@ private fun ConnectorCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    var toolsExpanded by remember(connector.id) { mutableStateOf(false) }
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -353,12 +357,22 @@ private fun ConnectorCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(connector.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.Ink)
+                    Text(
+                        connector.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Palette.Ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     Text(
                         connector.slug,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = Palette.Muted,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(Palette.Chip)
@@ -407,34 +421,49 @@ private fun ConnectorCard(
                 Text(connector.lastError, fontSize = 11.sp, color = Palette.Danger, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         } else if (connector.tools.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { toolsExpanded = !toolsExpanded }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(Icons.Outlined.CheckCircle, null, tint = Palette.Success, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("已就绪 · ${connector.tools.size} 个工具", fontSize = 11.sp, color = Palette.Success, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    if (toolsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = if (toolsExpanded) "收起工具列表" else "展开工具列表",
+                    tint = Palette.Muted,
+                    modifier = Modifier.size(15.dp),
+                )
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                connector.tools.take(8).forEach { tool ->
-                    Text(
-                        tool,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = Palette.Ink,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Palette.Chip)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-                if (connector.tools.size > 8) {
-                    Text(
-                        "+${connector.tools.size - 8}",
-                        fontSize = 11.sp,
-                        color = Palette.Muted,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
-                    )
+            if (toolsExpanded) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    connector.tools.take(12).forEach { tool ->
+                        Text(
+                            tool,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = Palette.Ink,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Palette.Chip)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (connector.tools.size > 12) {
+                        Text(
+                            "+${connector.tools.size - 12}",
+                            fontSize = 11.sp,
+                            color = Palette.Muted,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                        )
+                    }
                 }
             }
         }
