@@ -175,7 +175,7 @@ func cmdDevice(args []string) error {
 const agentUsage = `用法: ice agent <子命令>
   ice agent list [--json]
   ice agent show <id|名称> [--json]
-  ice agent create --name <名称> [--device <id>] [--provider claude|codex|pi]
+  ice agent create --name <名称> [--device <id>] [--provider claude|codex|pi|agy]
                    [--model <模型>] [--dir <工作目录>] [--repo <owner/repo>]
                    [--branch <分支>] [--init <初始化脚本>] [--env K=V]...
                    [--shape <形状>] [--color <#RRGGBB>] [--instructions <设定>]
@@ -276,7 +276,7 @@ func cmdAgent(args []string) error {
 		cfgPath := configFlag(fs)
 		name := fs.String("name", "", "智能体名称")
 		deviceID := fs.String("device", "", "目标设备 ID（默认当前本机）")
-		provider := fs.String("provider", "claude", "Provider: claude | codex | pi")
+		provider := fs.String("provider", "claude", "Provider: claude | codex | pi | agy")
 		model := fs.String("model", "", "模型 ID")
 		dir := fs.String("dir", "", "工作目录")
 		repo := fs.String("repo", "", "GitHub 仓库（owner/repo 或 URL）")
@@ -339,7 +339,7 @@ func cmdAgent(args []string) error {
 		fs := flag.NewFlagSet("agent update", flag.ExitOnError)
 		cfgPath := configFlag(fs)
 		name := fs.String("name", "", "新名称")
-		provider := fs.String("provider", "", "Provider: claude | codex | pi")
+		provider := fs.String("provider", "", "Provider: claude | codex | pi | agy")
 		model := fs.String("model", "", "模型 ID")
 		dir := fs.String("dir", "", "工作目录")
 		repo := fs.String("repo", "", "GitHub 仓库")

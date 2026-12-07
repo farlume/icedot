@@ -223,13 +223,15 @@ object ProviderId {
     const val CLAUDE = "claude"
     const val CODEX = "codex"
     const val PI = "pi"
-    val all = listOf(CLAUDE, CODEX, PI)
+    const val AGY = "agy"
+    val all = listOf(CLAUDE, CODEX, PI, AGY)
 }
 
 fun providerDisplayName(id: String): String = when (id.lowercase()) {
     ProviderId.CLAUDE -> "Claude Code"
     ProviderId.CODEX -> "Codex"
     ProviderId.PI -> "Pi"
+    ProviderId.AGY -> "Antigravity"
     else -> id.ifBlank { "Claude Code" }
 }
 

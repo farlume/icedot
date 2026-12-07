@@ -16,7 +16,7 @@ import (
 
 var (
 	Shapes    = []string{"round", "cloud", "square", "spark", "flower", "bean", "puff", "drop", "pill", "tri", "gem", "star", "hex"}
-	Providers = []string{device.ProviderClaude, device.ProviderCodex, device.ProviderPi}
+	Providers = []string{device.ProviderClaude, device.ProviderCodex, device.ProviderPi, device.ProviderAgy}
 	reColor   = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 	reEnvKey  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
@@ -118,7 +118,7 @@ func (b *botBody) validate(create bool) string {
 			p = device.ProviderClaude
 		}
 		if !slices.Contains(Providers, p) {
-			return "不支持的 provider（仅支持 claude / codex / pi）"
+			return "不支持的 provider（仅支持 claude / codex / pi / agy）"
 		}
 		b.Provider = &p
 	} else if create {

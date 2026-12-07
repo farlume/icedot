@@ -18,15 +18,15 @@ import (
 )
 
 // ProbeCapabilities inspects the local machine for installed coding agent CLIs
-// (claude, codex, pi) and dynamically queries each CLI's real selectable models.
-// No guessed or hardcoded model lists are returned.
+// (claude, codex, pi, agy) and dynamically queries each CLI's real selectable
+// models. No guessed or hardcoded model lists are returned.
 func ProbeCapabilities(ctx context.Context, cfg Config) device.Capabilities {
 	host, _ := os.Hostname()
 	home, _ := os.UserHomeDir()
-	providers := make([]device.ProviderCapability, 3)
+	providers := make([]device.ProviderCapability, 4)
 
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		providers[0] = probeClaude(ctx, cfg)
@@ -38,6 +38,10 @@ func ProbeCapabilities(ctx context.Context, cfg Config) device.Capabilities {
 	go func() {
 		defer wg.Done()
 		providers[2] = probePi(ctx, cfg)
+	}()
+	go func() {
+		defer wg.Done()
+		providers[3] = probeAgy(ctx, cfg)
 	}()
 	wg.Wait()
 
@@ -516,6 +520,29 @@ func probePi(ctx context.Context, cfg Config) device.ProviderCapability {
 	return pc
 }
 
+// probeAgy queries the local `agy` (Antigravity CLI) for its version and the
+// account's selectable models (`agy models` prints `<id>\t<label>` lines).
+func probeAgy(ctx context.Context, cfg Config) device.ProviderCapability {
+	pc := device.ProviderCapability{
+		ID:     device.ProviderAgy,
+		Name:   "Antigravity",
+		Models: []device.ModelInfo{},
+	}
+	bin := lookBin(cfg.Agy, "agy")
+	if bin == "" {
+		return pc
+	}
+	pc.Installed = true
+	pc.Version = firstLine(runQuick(ctx, 5*time.Second, bin, "--version"))
+	if raw := runQuick(ctx, 25*time.Second, bin, "models"); raw != "" {
+		if parsed := device.ParseAgyModels(raw); len(parsed) > 0 {
+			pc.Models = parsed
+			pc.DefaultModel = parsed[0].ID
+		}
+	}
+	return pc
+}
+
 // augmentedEnv returns os.Environ() with ~/.local/bin, /opt/homebrew/bin, and
 // /usr/local/bin ensured in PATH, plus any extra key=value overrides.
 func augmentedEnv(extra map[string]string) []string {
@@ -555,7 +582,7 @@ func augmentedEnv(extra map[string]string) []string {
 	return out
 }
 
-// lineParser abstracts the JSONL output parsers of Claude, Codex, and Pi.
+// lineParser abstracts the JSONL output parsers of Claude, Codex, Pi and agy.
 type lineParser interface {
 	Line(line []byte) []device.Event
 	IsDone() bool
@@ -572,3 +599,7 @@ func (p codexLineParser) IsDone() bool { return p.Done }
 type piLineParser struct{ *device.PiParser }
 
 func (p piLineParser) IsDone() bool { return p.Done }
+
+type agyLineParser struct{ *device.AgyParser }
+
+func (p agyLineParser) IsDone() bool { return p.Done }

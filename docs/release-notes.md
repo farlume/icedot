@@ -7,10 +7,10 @@ Ready-to-use GitHub repository metadata and release copy for **Icedot**.
 ## 1. Repository Description
 
 **English (Recommended for GitHub About)**:
-> An open-source, self-hosted personal AI assistant for Android, iOS, and Desktop — powered by local agent engines (Claude Code, Codex, Pi) on your own devices.
+> An open-source, self-hosted personal AI assistant for Android, iOS, and Desktop — powered by local agent engines (Claude Code, Codex, Pi, Antigravity) on your own devices.
 
 **中文简介**：
-> 开源、自托管的个人 AI 助理（Android / iOS / Desktop），连接你自己的电脑与本地 Agent 引擎（Claude Code、Codex、Pi），支持多助理、定时任务与持续扩展的连接器生态。
+> 开源、自托管的个人 AI 助理（Android / iOS / Desktop），连接你自己的电脑与本地 Agent 引擎（Claude Code、Codex、Pi、Antigravity），支持多助理、定时任务与持续扩展的连接器生态。
 
 ---
 
@@ -23,6 +23,7 @@ ai-agent
 self-hosted
 claude-code
 codex
+antigravity
 open-source
 kotlin-multiplatform
 compose-multiplatform

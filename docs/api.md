@@ -55,7 +55,7 @@ Common error codes: `invalid_request`, `unauthorized`, `invalid_credentials`, `u
 | `DELETE` | `/api/bots/{id}/sessions/{sid}` | Delete a session thread and its messages |
 
 Supported avatar `shape` values (13): `round`, `cloud`, `square`, `spark`, `flower`, `bean`, `puff`, `drop`, `pill`, `tri`, `gem`, `star`, `hex`.
-Supported `provider` values: `claude`, `codex`, `pi`.
+Supported `provider` values: `claude`, `codex`, `pi`, `agy` (Antigravity CLI).
 
 ## Chat, Streaming & Search
 

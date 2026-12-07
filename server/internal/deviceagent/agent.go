@@ -40,6 +40,8 @@ type Config struct {
 	CodexArgs      []string `json:"codex_args,omitempty"`
 	Pi             string   `json:"pi,omitempty"`
 	PiArgs         []string `json:"pi_args,omitempty"`
+	Agy            string   `json:"agy,omitempty"`
+	AgyArgs        []string `json:"agy_args,omitempty"`
 }
 
 // DefaultPermissionMode lets headless local agents run commands and edit files
@@ -395,6 +397,26 @@ func (a *Agent) runTurn(req device.TurnRequest) {
 		piReq.Prompt = prompt
 		args = device.PiArgs(piReq, sessionFile, a.Cfg.PiArgs)
 		parser = piLineParser{device.NewPiParser(sessionFile)}
+
+	case device.ProviderAgy:
+		bin = lookBin(a.Cfg.Agy, "agy")
+		if bin == "" {
+			send.send(device.Event{Type: device.EvResult, IsError: true, Text: "本机未找到 agy 命令，请先安装 Antigravity CLI 并确保它在 PATH 中"})
+			return
+		}
+		agyReq := req
+		agyReq.Prompt = prompt
+		// agy has no --append-system-prompt; prepend instructions on the first
+		// turn of a conversation, the same way the Codex path does.
+		if req.SessionID == "" && strings.TrimSpace(req.System) != "" {
+			agyReq.Prompt = "# System Instructions\n" + req.System + "\n\n# User Request\n" + prompt
+		}
+		var agyDirs []string
+		if inbox != "" {
+			agyDirs = []string{inbox}
+		}
+		args = device.AgyArgs(agyReq, permMode, agyDirs, a.Cfg.AgyArgs)
+		parser = agyLineParser{device.NewAgyParser()}
 
 	default: // Claude Code
 		bin = lookBin(a.Cfg.Claude, "claude")

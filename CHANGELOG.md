@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Planned
 - More native personal productivity connectors (calendars, notes, messaging).
 
+## [0.5.0] - 2026-12-08
+
+### Added
+- **Antigravity (`agy`) Local Engine**: Pair a computer running the Antigravity CLI and create assistants backed by it (`provider: agy`). The daemon probes `agy --version` plus the account's real model list (`agy models`), streams `--output-format stream-json` turns (text deltas, tool calls/results, token usage) into the unified timeline, and resumes conversations through `--conversation`.
+  - Permission modes map to `--dangerously-skip-permissions` (default `bypassPermissions`), a session-scoped `--settings {"toolPermission":"accept-edits"}` preset for `acceptEdits`, and `--mode plan` for `plan`.
+  - Known limitation: agy exposes MCP servers only through its global `agy mcp` config, so Icedot's per-turn remote MCP connectors are not injected for this engine yet; system instructions are prepended to the first turn of a conversation (agy has no `--append-system-prompt`).
+  - Tool chips translate agy's snake_case tool names and PascalCase parameters (`Path` / `Command` / `Query`) into readable labels in the client timeline.
+
 ## [0.4.1] - 2026-12-03
 
 ### Changed

@@ -452,6 +452,8 @@ func providerLabel(p string) string {
 		return "Codex"
 	case device.ProviderPi:
 		return "Pi"
+	case device.ProviderAgy:
+		return "Antigravity"
 	default:
 		return "Claude Code"
 	}

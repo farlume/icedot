@@ -2,11 +2,14 @@ package dev.icedot.app
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import dev.icedot.shared.IcedotJson
 import dev.icedot.shared.Message
 import dev.icedot.shared.MessageStatus
 import dev.icedot.shared.Role
 import dev.icedot.shared.ToolCall
+import kotlinx.serialization.json.JsonObject
 
 class ToolLabelsTest {
     @Test
@@ -32,6 +35,33 @@ class ToolLabelsTest {
         assertEquals("运行命令" to "go", label("command_execution", "command" to "go test ./..."))
         assertEquals("修改文件" to "app.ts", label("edit", "path" to "/src/app.ts"))
         assertEquals(null, label("amap__geocode"))
+    }
+
+    /** agy (Antigravity) emits snake_case tool names with PascalCase parameters. */
+    @Test
+    fun agyToolsGetReadableLabels() {
+        fun label(name: String, vararg args: Pair<String, String>): Pair<String, String?>? {
+            val payload = IcedotJson.parseToJsonElement(
+                args.joinToString(prefix = "{", postfix = "}") { "\"${it.first}\":\"${it.second}\"" }
+            ) as JsonObject
+            return deviceToolLabel(name) { key -> toolArgValue(payload, key) }
+        }
+        assertEquals("查看文件" to "hello.txt", label("view_file", "Path" to "/tmp/hello.txt"))
+        assertEquals("写入文件" to "out.md", label("write_to_file", "Path" to "/repo/out.md"))
+        assertEquals("修改文件" to "main.go", label("replace_file_content", "Path" to "/repo/main.go"))
+        assertEquals("运行命令" to "go", label("run_command", "Command" to "cd /repo && go test ./..."))
+        assertEquals("搜索内容" to "TODO", label("grep_search", "Query" to "TODO"))
+        assertEquals("搜索网页" to "icedot", label("search_web", "Query" to "icedot"))
+        assertEquals("向你提问" to "继续？", label("ask_question", "Question" to "继续？"))
+        assertEquals("查看命令输出", label("command_status")?.first)
+    }
+
+    @Test
+    fun toolArgValueAcceptsPascalCase() {
+        val args = IcedotJson.parseToJsonElement("""{"Path":"/a/b.txt","Command":"ls -la"}""") as JsonObject
+        assertEquals("/a/b.txt", toolArgValue(args, "path"))
+        assertEquals("ls -la", toolArgValue(args, "command"))
+        assertNull(toolArgValue(args, "missing"))
     }
 }
 

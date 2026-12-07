@@ -2,11 +2,11 @@
 
 ## Trust & Permission Model
 
-Icedot is a **self-hosted personal AI assistant** that bridges your mobile/desktop clients to local agent engines (**Claude Code**, **Codex**, **Pi**) running on your own paired computers.
+Icedot is a **self-hosted personal AI assistant** that bridges your mobile/desktop clients to local agent engines (**Claude Code**, **Codex**, **Pi**, **Antigravity**) running on your own paired computers.
 
 Please understand the security boundary before deploying:
 
-1. **Local Execution Authority**: By default, the device daemon launches local agent engines with `bypassPermissions` (e.g. Claude Code `--permission-mode bypassPermissions`, Codex `--dangerously-bypass-approvals-and-sandbox`) so your assistants can complete tasks autonomously while you are away from your desk.
+1. **Local Execution Authority**: By default, the device daemon launches local agent engines with `bypassPermissions` (e.g. Claude Code `--permission-mode bypassPermissions`, Codex `--dangerously-bypass-approvals-and-sandbox`, Antigravity `--dangerously-skip-permissions`) so your assistants can complete tasks autonomously while you are away from your desk.
    - **Implication**: Anyone who gains access to your Icedot account or compromises your `ice-server` instance can execute arbitrary commands as the OS user running the daemon on your paired device(s).
    - **Mitigation**: If you want tighter boundaries, configure `permission_mode: acceptEdits` during pairing (`ice enroll --permission-mode acceptEdits`) or in your daemon config, and enforce deny rules in your local engine settings (e.g. `~/.claude/settings.json`).
 2. **Encryption at Rest**: Stored GitHub tokens and per-assistant environment variables are encrypted in SQLite using **AES-256-GCM** (`ICE_SECRET_KEY`, or auto-generated at `$ICE_DATA_DIR/secret.key` with mode `0600`). Back up this key securely; losing it renders stored secrets unrecoverable.

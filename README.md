@@ -35,7 +35,7 @@ Most AI assistant apps trap your workflows inside a hosted chat box with no acce
 **Icedot** turns your own computers into a private, always-available personal assistant hub:
 
 - **Multiple Personal Assistants**: Create dedicated assistants for different roles — daily briefing, research, coding, writing, or operations — each with its own avatar (13 shapes × 12 colors), custom instructions, model, workspace, and independent multi-session threads.
-- **Powered by Your Own Devices**: Connect your Mac, Linux, or Windows computer in one step from the app. Icedot runs local agent engines (**Claude Code**, **Codex**, or **Pi**) right where your files and tools live, so your assistant can actually get work done instead of just giving advice.
+- **Powered by Your Own Devices**: Connect your Mac, Linux, or Windows computer in one step from the app. Icedot runs local agent engines (**Claude Code**, **Codex**, **Pi**, or **Antigravity**) right where your files and tools live, so your assistant can actually get work done instead of just giving advice.
 - **Built for Everyday Chat**: Smooth frame-paced streaming replies, incremental Markdown rendering, zero-drift reading scroll lock when scrolling up, transparent tool-step timelines, image & file exchange, full-text search, dark/light themes, and background notifications.
 - **Proactive Scheduled Tasks**: Set up Cron, fixed-interval, or one-shot schedules so your assistants check status, summarize updates, or remind you automatically.
 - **Extensible Connectors (Growing Ecosystem)**: Built-in **GitHub** integration (OAuth or PAT, repository picker, automatic workspace cloning without saving tokens to `.git/config`) and local file delivery today — with **pluggable third-party Connectors** (external services, tools, and remote MCP integrations) next on the roadmap.
@@ -56,7 +56,7 @@ Most AI assistant apps trap your workflows inside a hosted chat box with no acce
 ### Prerequisites
 
 - **Server host**: Docker & Docker Compose (recommended), or Go 1.26+
-- **Paired computer**: macOS, Linux, or Windows with at least one local agent engine installed (`claude`, `codex`, or `pi`)
+- **Paired computer**: macOS, Linux, or Windows with at least one local agent engine installed (`claude`, `codex`, `pi`, or `agy`)
 
 ### 1. Start the Server
 
@@ -111,7 +111,7 @@ Icedot is designed to grow into a unified personal assistant connected to the to
 
 - **Available Now**
   - [x] Multi-device pairing & live online status (macOS / Linux / Windows)
-  - [x] Multiple local engines: Claude Code, Codex, and Pi
+  - [x] Multiple local engines: Claude Code, Codex, Pi, and Antigravity (`agy`)
   - [x] Multi-session conversation threads, cross-session **Long-Term Memory**, full-text search, Android voice input & Share Sheet, and smooth streaming UI
   - [x] Native mobile credential security (**AndroidKeyStore AES-256-GCM** & **iOS Keychain**)
   - [x] Scheduled automations (Cron, interval, one-shot) & background notifications
